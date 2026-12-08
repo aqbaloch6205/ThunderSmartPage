@@ -5,6 +5,7 @@
     <!-- platform-signed apps may add overlay windows with this, no appop needed -->
     <uses-permission android:name="android.permission.INTERNAL_SYSTEM_WINDOW" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.READ_WALLPAPER_INTERNAL" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <application

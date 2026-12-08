@@ -190,32 +190,33 @@ internal class PageContent(
         return c
     }
 
-    /** Frosted card: a flat 70 % translucent fill and a hairline highlight, no live blur (the page behind is blurred once by the panel). */
-    private fun frost(radius: Float, solid: Boolean): GradientDrawable {
-        // one flat colour (cheap to draw): 70 % opaque for the cards, almost opaque for the sheets that must stay readable
-        val fill = when {
-            solid && night -> Color.argb(246, 34, 36, 46)
-            solid -> Color.argb(250, 252, 253, 255)
-            night -> Color.argb(178, 44, 46, 58)
-            else -> Color.argb(178, 255, 255, 255)
+    /** Liquid glass; [solid] = sheets and the search field, which must stay readable. */
+    private fun frost(radius: Float, solid: Boolean): LiquidGlass {
+        val tint = when {
+            solid && night -> Color.argb(200, 34, 36, 46)
+            solid -> Color.argb(215, 252, 253, 255)
+            night -> Color.argb(105, 40, 44, 58)
+            else -> Color.argb(125, 255, 255, 255)
         }
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = radius
-            setColor(fill)
-            setStroke(dpi(1f), if (night) Color.argb(46, 255, 255, 255) else Color.argb(190, 255, 255, 255))
-        }
+        return LiquidGlass(radius, tint, density)
     }
 
-    /** The card sinks a little under the finger and springs back. */
+    /** Squishes under the finger and wobbles back like a drop. */
     private fun pressable(v: View) {
         v.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.985f).scaleY(0.985f).setStartDelay(0).setDuration(90).setInterpolator(ease).start()
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(320).setInterpolator(ease).start()
+                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.975f).scaleY(0.955f).setStartDelay(0).setDuration(110).setInterpolator(ease).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    v.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(620).setInterpolator(LiquidGlass.spring).start()
             }
             false
         }
+    }
+
+    /** Swipe-linked: lower cards trail a little and catch up as the page arrives (no timers, so no delay). */
+    fun onProgress(p: Float) {
+        items.forEachIndexed { i, v -> v.translationX = -(1f - p) * dp(12f) * minOf(i, 6) }
+        LiquidGlass.refresh(view)
     }
 
     private fun item(v: View): View {
@@ -307,6 +308,7 @@ internal class PageContent(
             }
         )
         rootView = root
+        scroll.setOnScrollChangeListener { _, _, _, _, _ -> LiquidGlass.refresh(col) }
         return root
     }
 
@@ -759,6 +761,7 @@ internal class PageContent(
             FrameLayout.LayoutParams(-1, dpi(52f), Gravity.TOP).apply { marginStart = dpi(16f); marginEnd = dpi(16f); topMargin = barTop }
         )
 
+        sv.setOnScrollChangeListener { _, _, _, _, _ -> LiquidGlass.refresh(list) }
         searchOverlay = ov
         searchBar = bar
         searchBg = bg
@@ -775,10 +778,15 @@ internal class PageContent(
         pill.animate().cancel()
         pill.alpha = 0f
         bar.translationY = searchFromY
-        bar.animate().translationY(0f).setDuration(380).setInterpolator(ease).start()
+        // the field stretches like liquid on the way up and settles with a small wobble
+        bar.scaleX = 0.9f
+        bar.scaleY = 1.18f
+        bar.animate().translationY(0f).scaleX(1f).scaleY(1f).setDuration(620).setInterpolator(LiquidGlass.spring)
+            .setUpdateListener { LiquidGlass.refresh(bar) }.start()
         bg.animate().alpha(1f).setDuration(300).setInterpolator(ease).start()
         sv.translationY = dp(18f)
-        sv.animate().alpha(1f).translationY(0f).setStartDelay(120).setDuration(340).setInterpolator(ease).start()
+        sv.animate().alpha(1f).translationY(0f).setStartDelay(100).setDuration(560).setInterpolator(LiquidGlass.spring)
+            .setUpdateListener { LiquidGlass.refresh(list) }.start()
 
         // keyboard: asked for twice (the first can come before the field has window focus)
         val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -808,7 +816,7 @@ internal class PageContent(
         searchList = null
         searchEt = null
         sv?.animate()?.alpha(0f)?.setStartDelay(0)?.setDuration(130)?.start()
-        bar?.animate()?.translationY(from)?.setDuration(340)?.setInterpolator(ease)?.start()
+        bar?.animate()?.translationY(from)?.setDuration(340)?.setInterpolator(ease)?.setUpdateListener { LiquidGlass.refresh(bar) }?.start()
         pill?.animate()?.alpha(1f)?.setStartDelay(200)?.setDuration(160)?.start()
         bg?.animate()?.alpha(0f)?.setDuration(300)?.withEndAction {
             removeSearchWindow(ov)

@@ -126,7 +126,7 @@ internal class OverlayController(private val service: Service) {
         prepared = r
         preparedAt = System.currentTimeMillis()
         dirty = false
-        if (!blur) loadWallpaper(r)
+        loadWallpaper(r) // the glass cards bend it
     }
 
     private fun discard() {
@@ -217,6 +217,7 @@ internal class OverlayController(private val service: Service) {
         val w = if (r.width > 0) r.width.toFloat() else screenWidth.toFloat()
         r.translationX = -(1f - progress) * w
         setBlur(r, progress)
+        r.content.onProgress(progress)
         if (abs(progress - lastSent) > 0.002f || progress == 0f || progress == 1f) {
             lastSent = progress
             notify(Proto.CB_PROGRESS) { it.writeFloat(progress) }
@@ -314,7 +315,7 @@ internal class OverlayController(private val service: Service) {
         Thread {
             try {
                 val d = WallpaperManager.getInstance(service).drawable ?: return@Thread
-                val w = 96
+                val w = 128
                 val h = (w * 2.2f).toInt()
                 val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 val c = Canvas(bmp)
@@ -388,6 +389,8 @@ internal class OverlayController(private val service: Service) {
         }
 
         fun setWallpaper(b: Bitmap, fade: Boolean) {
+            LiquidGlass.backdrop = b
+            LiquidGlass.refresh(this)
             wallView.setImageBitmap(b)
             if (fade) wallView.animate().alpha(1f).setDuration(220).start() else wallView.alpha = 1f
         }
