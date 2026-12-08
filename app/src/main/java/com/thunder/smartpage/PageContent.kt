@@ -81,8 +81,6 @@ internal class PageContent(
 
     private val prefs = activity.getSharedPreferences("thunder_glass_smart", Context.MODE_PRIVATE)
     private val ease = PathInterpolator(0.2f, 0.9f, 0.25f, 1f)
-    // colour of the fades at the top / bottom (the page itself is a lighter, blurred tint, see OverlayController)
-    private val sheetColor = if (night) Color.argb(if (blur) 120 else 205, 12, 14, 20) else Color.argb(if (blur) 130 else 205, 242, 245, 252)
     private val track = if (night) Color.argb(54, 255, 255, 255) else Color.argb(46, 60, 70, 90)
     private val blue = Color.rgb(10, 132, 255)
 
@@ -190,15 +188,19 @@ internal class PageContent(
         return c
     }
 
-    /** Liquid glass; [solid] = sheets and the search field, which must stay readable. */
-    private fun frost(radius: Float, solid: Boolean): LiquidGlass {
-        val tint = when {
-            solid && night -> Color.argb(200, 34, 36, 46)
-            solid -> Color.argb(215, 252, 253, 255)
-            night -> Color.argb(105, 40, 44, 58)
-            else -> Color.argb(125, 255, 255, 255)
+    /** Quiet translucent material: one flat fill and a barely visible hairline. [solid] = sheets that must stay readable. */
+    private fun frost(radius: Float, solid: Boolean): GradientDrawable {
+        val fill = when {
+            solid && night -> Color.argb(215, 36, 38, 48)
+            solid -> Color.argb(205, 246, 248, 252)
+            night -> Color.argb(105, 40, 43, 54)
+            else -> Color.argb(105, 250, 251, 255)
         }
-        return LiquidGlass(radius, tint, density)
+        return GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(fill)
+            setStroke(1, Color.argb(if (night) 28 else 45, 255, 255, 255))
+        }
     }
 
     /** Squishes under the finger and wobbles back like a drop. */
@@ -207,7 +209,7 @@ internal class PageContent(
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.975f).scaleY(0.955f).setStartDelay(0).setDuration(110).setInterpolator(ease).start()
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                    v.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(620).setInterpolator(LiquidGlass.spring).start()
+                    v.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(620).setInterpolator(Motion.spring).start()
             }
             false
         }
@@ -216,7 +218,6 @@ internal class PageContent(
     /** Swipe-linked: lower cards trail a little and catch up as the page arrives (no timers, so no delay). */
     fun onProgress(p: Float) {
         items.forEachIndexed { i, v -> v.translationX = -(1f - p) * dp(12f) * minOf(i, 6) }
-        LiquidGlass.refresh(view)
     }
 
     private fun item(v: View): View {
@@ -285,21 +286,14 @@ internal class PageContent(
         val root = FrameLayout(activity)
         root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
 
-        // fades: nothing scrolls into the status bar or under the search pill
-        val rgb = sheetColor and 0x00FFFFFF
-        root.addView(
-            View(activity).apply {
-                background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(sheetColor, rgb))
-            },
-            FrameLayout.LayoutParams(-1, topInset + dpi(22f), Gravity.TOP)
-        )
-        root.addView(
-            View(activity).apply {
-                background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(sheetColor, rgb))
-            },
-            FrameLayout.LayoutParams(-1, bottomInset + dpi(104f), Gravity.BOTTOM)
-        )
+        // no tinted bands: the content itself fades out at the edges
+        scroll.isVerticalFadingEdgeEnabled = true
+        scroll.setFadingEdgeLength(topInset + dpi(20f))
+
         val pill = searchPill()
+        pill.scroller = scroll
+        pill.content = col
+        scroll.setOnScrollChangeListener { _, _, _, _, _ -> pill.invalidate() }
         items += pill
         root.addView(
             pill,
@@ -308,7 +302,6 @@ internal class PageContent(
             }
         )
         rootView = root
-        scroll.setOnScrollChangeListener { _, _, _, _, _ -> LiquidGlass.refresh(col) }
         return root
     }
 
@@ -639,12 +632,15 @@ internal class PageContent(
 
     // ---- search page
 
-    private fun searchPill(): View {
-        val pill = LinearLayout(activity).apply {
+    private fun searchPill(): FrostPill {
+        val pill = FrostPill(activity, night, dp(26f)).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dpi(20f), 0, dpi(12f), 0)
-            background = frost(dp(26f), false)
+            foreground = GradientDrawable().apply {
+                cornerRadius = dp(26f)
+                setStroke(1, Color.argb(if (night) 36 else 70, 255, 255, 255))
+            }
             isClickable = true
             setOnClickListener { openSearch() }
         }
@@ -696,7 +692,7 @@ internal class PageContent(
             v.onApplyWindowInsets(insets)
         }
         val bg = View(activity).apply {
-            setBackgroundColor(if (night) Color.argb(if (blur) 150 else 244, 14, 16, 22) else Color.argb(if (blur) 170 else 246, 244, 246, 252))
+            setBackgroundColor(if (night) Color.argb(if (blur) 110 else 244, 14, 16, 22) else Color.argb(if (blur) 70 else 246, 232, 236, 244))
             alpha = 0f
             isClickable = true
         }
@@ -761,7 +757,6 @@ internal class PageContent(
             FrameLayout.LayoutParams(-1, dpi(52f), Gravity.TOP).apply { marginStart = dpi(16f); marginEnd = dpi(16f); topMargin = barTop }
         )
 
-        sv.setOnScrollChangeListener { _, _, _, _, _ -> LiquidGlass.refresh(list) }
         searchOverlay = ov
         searchBar = bar
         searchBg = bg
@@ -781,12 +776,10 @@ internal class PageContent(
         // the field stretches like liquid on the way up and settles with a small wobble
         bar.scaleX = 0.9f
         bar.scaleY = 1.18f
-        bar.animate().translationY(0f).scaleX(1f).scaleY(1f).setDuration(620).setInterpolator(LiquidGlass.spring)
-            .setUpdateListener { LiquidGlass.refresh(bar) }.start()
+        bar.animate().translationY(0f).scaleX(1f).scaleY(1f).setDuration(620).setInterpolator(Motion.spring).start()
         bg.animate().alpha(1f).setDuration(300).setInterpolator(ease).start()
         sv.translationY = dp(18f)
-        sv.animate().alpha(1f).translationY(0f).setStartDelay(100).setDuration(560).setInterpolator(LiquidGlass.spring)
-            .setUpdateListener { LiquidGlass.refresh(list) }.start()
+        sv.animate().alpha(1f).translationY(0f).setStartDelay(100).setDuration(560).setInterpolator(Motion.spring).start()
 
         // keyboard: asked for twice (the first can come before the field has window focus)
         val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -816,7 +809,7 @@ internal class PageContent(
         searchList = null
         searchEt = null
         sv?.animate()?.alpha(0f)?.setStartDelay(0)?.setDuration(130)?.start()
-        bar?.animate()?.translationY(from)?.setDuration(340)?.setInterpolator(ease)?.setUpdateListener { LiquidGlass.refresh(bar) }?.start()
+        bar?.animate()?.translationY(from)?.setDuration(340)?.setInterpolator(ease)?.start()
         pill?.animate()?.alpha(1f)?.setStartDelay(200)?.setDuration(160)?.start()
         bg?.animate()?.alpha(0f)?.setDuration(300)?.withEndAction {
             removeSearchWindow(ov)

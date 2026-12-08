@@ -126,7 +126,7 @@ internal class OverlayController(private val service: Service) {
         prepared = r
         preparedAt = System.currentTimeMillis()
         dirty = false
-        loadWallpaper(r) // the glass cards bend it
+        loadWallpaper(r) // fallback background and the pill's base colour
     }
 
     private fun discard() {
@@ -363,34 +363,19 @@ internal class OverlayController(private val service: Service) {
                 addView(wallView, LayoutParams(-1, -1))
             }
             // tint over the wallpaper (keeps the cards readable)
-            addView(View(ctx).apply { setBackgroundColor(if (night) Color.argb(if (blur) 90 else 170, 12, 14, 20) else Color.argb(if (blur) 110 else 185, 240, 243, 250)) }, LayoutParams(-1, -1))
+            addView(View(ctx).apply { setBackgroundColor(if (night) Color.argb(if (blur) 80 else 170, 12, 14, 20) else Color.argb(if (blur) 45 else 185, 232, 236, 245)) }, LayoutParams(-1, -1))
             content = PageContent(
                 ctx, night, primary, secondary, top, bottom, blur,
                 PageService.recent(ctx).filter { ctx.packageManager.getLaunchIntentForPackage(it) != null }.take(5)
             ) { close(true) }
             addView(content.view, LayoutParams(-1, -1))
-            addView(
-                TextView(ctx).apply {
-                    text = "✕"
-                    setTextColor(primary)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                    gravity = Gravity.CENTER
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(if (night) Color.argb(40, 255, 255, 255) else Color.argb(36, 30, 40, 60))
-                    }
-                    setOnClickListener { close(true) }
-                },
-                LayoutParams((36 * density + 0.5f).toInt(), (36 * density + 0.5f).toInt(), Gravity.TOP or Gravity.END).apply {
-                    topMargin = top.coerceAtLeast((24 * density).toInt()) + (8 * density).toInt()
-                    marginEnd = (20 * density).toInt()
-                }
-            )
         }
 
         fun setWallpaper(b: Bitmap, fade: Boolean) {
-            LiquidGlass.backdrop = b
-            LiquidGlass.refresh(this)
+            val average = Bitmap.createScaledBitmap(b, 1, 1, true).getPixel(0, 0)
+            val toward = if (night) 0 else 255
+            fun mix(v: Int) = (v + toward) / 2
+            Motion.wallColor = Color.rgb(mix(Color.red(average)), mix(Color.green(average)), mix(Color.blue(average)))
             wallView.setImageBitmap(b)
             if (fade) wallView.animate().alpha(1f).setDuration(220).start() else wallView.alpha = 1f
         }
