@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- /system_ext/etc/permissions/privapp-permissions-thunder-smartpage.xml -->
+<permissions>
+    <privapp-permissions package="com.thunder.smartpage">
+        <permission name="android.permission.SYSTEM_ALERT_WINDOW" />
+    </privapp-permissions>
+</permissions>

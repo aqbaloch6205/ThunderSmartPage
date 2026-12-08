@@ -1,0 +1,38 @@
+package com.thunder.smartpage
+
+import android.util.Log
+
+internal object GlassLog {
+    const val TAG = "ThunderSmartPage"
+
+    fun d(message: String) {
+        if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, message)
+    }
+
+    fun i(message: String) {
+        Log.i(TAG, message)
+    }
+
+    fun e(message: String, t: Throwable? = null) {
+        if (t == null) Log.e(TAG, message) else Log.e(TAG, message, t)
+    }
+}
+
+/** Shared by the launcher side (engine) and this app: one hand-written Binder protocol, no AIDL tooling needed. */
+internal object Proto {
+    const val DESCRIPTOR = "com.thunder.smartpage.IPage"
+    const val CB_DESCRIPTOR = "com.thunder.smartpage.IPageCallback"
+
+    // launcher -> page service
+    const val BEGIN = 1      // in: strong binder (callback). out: int 1 = ok, 0 = refused. Sync.
+    const val SCROLL = 2     // in: float progress 0..1. Oneway.
+    const val END = 3        // in: float velocityX (px/s), int cancelled. Oneway.
+    const val CLOSE = 4      // in: int animated. Oneway.
+    const val RECORD = 5     // in: string package (app opened from home). Oneway.
+    const val SHOWING = 6    // out: int. Sync.
+
+    // page service -> launcher (callback binder)
+    const val CB_PROGRESS = 1 // float 0..1
+    const val CB_OPENED = 2
+    const val CB_CLOSED = 3
+}

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+
+    <application
+        android:label="Thunder Smart Page"
+        android:allowBackup="false"
+        android:hasCode="true">
+
+        <!-- The launcher (system app) binds to this and drives the -1 page. Callers that are not system apps are refused in PageService. -->
+        <service
+            android:name=".PageService"
+            android:exported="true" />
+    </application>
+</manifest>
