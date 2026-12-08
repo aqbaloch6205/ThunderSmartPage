@@ -189,8 +189,10 @@ internal class PageContent(
     }
 
     /** Quiet translucent material: one flat fill and a barely visible hairline. [solid] = sheets that must stay readable. */
-    private fun frost(radius: Float, solid: Boolean): GradientDrawable {
+    private fun frost(radius: Float, solid: Boolean, opaque: Boolean = false): GradientDrawable {
         val fill = when {
+            opaque && night -> Color.rgb(34, 36, 46)
+            opaque -> Color.rgb(246, 248, 252)
             solid && night -> Color.argb(215, 36, 38, 48)
             solid -> Color.argb(205, 246, 248, 252)
             night -> Color.argb(105, 40, 43, 54)
@@ -466,7 +468,7 @@ internal class PageContent(
         c.addView(row, lp().apply { topMargin = dpi(8f) })
         val bar = ThinBar(activity, Color.rgb(255, 69, 58), track)
         starters += { d -> bar.animateTo(day / total.toFloat(), d) }
-        c.addView(bar, LinearLayout.LayoutParams(-1, dpi(6f)).apply { topMargin = dpi(14f) })
+        c.addView(bar, LinearLayout.LayoutParams(-1, dpi(10f)).apply { topMargin = dpi(14f) })
         c.addView(label("Day $day of $total  ·  ${total - day} days left  ·  $pct% of the year", 12.5f, secondary), lp().apply { topMargin = dpi(10f) })
         c.setOnClickListener { openSettings(Intent(Settings.ACTION_DATE_SETTINGS)) }
         return c
@@ -520,7 +522,7 @@ internal class PageContent(
         val bar = ThinBar(activity, Color.rgb(41, 168, 224), track)
         waterBar = bar
         starters += { d -> bar.animateTo((cups / goal().toFloat()).coerceIn(0f, 1f), d) }
-        c.addView(bar, LinearLayout.LayoutParams(-1, dpi(6f)).apply { topMargin = dpi(12f) })
+        c.addView(bar, LinearLayout.LayoutParams(-1, dpi(10f)).apply { topMargin = dpi(12f) })
         c.setOnClickListener { showWaterSettings() } // tap the card (not the buttons): goal and cup size
         return c
     }
@@ -584,7 +586,7 @@ internal class PageContent(
         if (pct >= 0) starters += { d -> countUp(big, pct, d) { "$it%" } }
         val bar = ThinBar(activity, if (pct in 0..15 && !charging) Color.rgb(255, 69, 58) else Color.rgb(52, 199, 89), track)
         starters += { d -> bar.animateTo(if (pct >= 0) pct / 100f else 0f, d) }
-        c.addView(bar, LinearLayout.LayoutParams(-1, dpi(6f)))
+        c.addView(bar, LinearLayout.LayoutParams(-1, dpi(10f)))
         c.addView(label((if (charging) "Charging" else "On battery") + "  ·  " + "%.1f".format(temp) + " °C", 13f, secondary), lp().apply { topMargin = dpi(10f) })
         c.setOnClickListener { openSettings(Intent(Intent.ACTION_POWER_USAGE_SUMMARY), Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)) }
         return c
@@ -637,10 +639,6 @@ internal class PageContent(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dpi(20f), 0, dpi(12f), 0)
-            foreground = GradientDrawable().apply {
-                cornerRadius = dp(26f)
-                setStroke(1, Color.argb(if (night) 36 else 70, 255, 255, 255))
-            }
             isClickable = true
             setOnClickListener { openSearch() }
         }
@@ -713,7 +711,12 @@ internal class PageContent(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dpi(20f), 0, dpi(6f), 0)
-            background = frost(dp(26f), true)
+            // Dock-style glass: light tint, hairline rim; the page behind it is already blurred.
+            background = GradientDrawable().apply {
+                cornerRadius = dp(26f)
+                setColor(if (night) Color.argb(120, 34, 36, 46) else Color.argb(135, 250, 251, 255))
+                setStroke(dpi(1f), Color.argb(if (night) 40 else 90, 255, 255, 255))
+            }
         }
         bar.addView(Glyph(activity, Glyph.SEARCH, secondary), LinearLayout.LayoutParams(dpi(22f), dpi(22f)))
         val et = EditText(activity).apply {
@@ -1011,7 +1014,7 @@ internal class PageContent(
         val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpi(22f), dpi(20f), dpi(22f), dpi(16f))
-            background = frost(dp(30f), true)
+            background = frost(dp(30f), true, true)
             isClickable = true
         }
         card.addView(header(Glyph.DROP, Color.rgb(41, 168, 224), "Water settings"))
@@ -1066,7 +1069,7 @@ internal class PageContent(
         card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(380).setInterpolator(android.view.animation.OvershootInterpolator(1.4f)).start()
         ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 260
-            addUpdateListener { ov.setBackgroundColor(Color.argb((it.animatedFraction * 90f).toInt(), 0, 0, 0)) }
+            addUpdateListener { ov.setBackgroundColor(Color.argb((it.animatedFraction * 150f).toInt(), 0, 0, 0)) }
             start()
         }
     }

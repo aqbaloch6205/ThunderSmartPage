@@ -4,7 +4,10 @@ import android.animation.TimeInterpolator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
@@ -28,8 +31,12 @@ internal class FrostPill(context: Context, private val night: Boolean, private v
     var scroller: View? = null
     var content: View? = null
     private val node = RenderNode("pill").apply {
-        setRenderEffect(RenderEffect.createBlurEffect(48f, 48f, Shader.TileMode.CLAMP))
+        setRenderEffect(RenderEffect.createBlurEffect(36f, 36f, Shader.TileMode.CLAMP))
     }
+
+    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val rect = RectF()
 
     init {
         setWillNotDraw(false)
@@ -53,6 +60,21 @@ internal class FrostPill(context: Context, private val night: Boolean, private v
             node.endRecording()
         }
         canvas.drawRenderNode(node)
-        canvas.drawColor(if (night) Color.argb(110, 30, 32, 42) else Color.argb(90, 248, 250, 255))
+        // Same recipe as the engine's dock glass: light tint over the blur, white sheen at the top, 1dp rim fading out downward.
+        canvas.drawColor(if (night) Color.argb(52, 30, 32, 42) else Color.argb(46, 255, 255, 255))
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val d = resources.displayMetrics.density
+        sheenPaint.shader = LinearGradient(0f, 0f, 0f, minOf(h * 0.55f, 32f * d), Color.argb(36, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        rect.set(0f, 0f, w, h)
+        canvas.drawRoundRect(rect, corner, corner, sheenPaint)
+        rimPaint.strokeWidth = d
+        rimPaint.shader = LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(Color.argb(51, 255, 255, 255), Color.TRANSPARENT, Color.argb(15, 255, 255, 255)),
+            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+        )
+        rect.set(d / 2, d / 2, w - d / 2, h - d / 2)
+        canvas.drawRoundRect(rect, corner - d / 2, corner - d / 2, rimPaint)
     }
 }
