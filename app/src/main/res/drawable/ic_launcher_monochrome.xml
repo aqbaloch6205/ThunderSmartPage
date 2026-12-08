@@ -2,9 +2,24 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M58.5,32 L42,57 L51.5,57 L47,77 L66,50 L56.5,50 Z"
-        android:fillColor="#FF000000" android:strokeLineJoin="round"
-        android:strokeWidth="2" android:strokeColor="#FF000000" />
-    <path android:pathData="M40,26 H68 A14,14 0 0 1 82,40 V68 A14,14 0 0 1 68,82 H40 A14,14 0 0 1 26,68 V40 A14,14 0 0 1 40,26 Z"
-        android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="3" />
+    <!-- page outline -->
+    <path android:pathData="M40,27 H68 A9,9 0 0 1 77,36 V72 A9,9 0 0 1 68,81 H40 A9,9 0 0 1 31,72 V36 A9,9 0 0 1 40,27 Z"
+        android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="2.5" />
+    <!-- header bar -->
+    <path android:pathData="M40.5,33 H67.5 A3.5,3.5 0 0 1 71,36.5 A3.5,3.5 0 0 1 67.5,40 H40.5 A3.5,3.5 0 0 1 37,36.5 A3.5,3.5 0 0 1 40.5,33 Z"
+        android:fillColor="#FF000000" />
+    <!-- big tile -->
+    <path android:pathData="M41,45 H51 A4,4 0 0 1 55,49 V59 A4,4 0 0 1 51,63 H41 A4,4 0 0 1 37,59 V49 A4,4 0 0 1 41,45 Z"
+        android:fillColor="#FF000000" />
+    <!-- small tiles -->
+    <path android:pathData="M62.5,45 H67.5 A3.5,3.5 0 0 1 71,48.5 V50 A3.5,3.5 0 0 1 67.5,53.5 H62.5 A3.5,3.5 0 0 1 59,50 V48.5 A3.5,3.5 0 0 1 62.5,45 Z"
+        android:fillColor="#FF000000" />
+    <path android:pathData="M62.5,55 H67.5 A3.5,3.5 0 0 1 71,58.5 V59.5 A3.5,3.5 0 0 1 67.5,63 H62.5 A3.5,3.5 0 0 1 59,59.5 V58.5 A3.5,3.5 0 0 1 62.5,55 Z"
+        android:fillColor="#FF000000" />
+    <!-- bottom bar -->
+    <path android:pathData="M40.5,68 H67.5 A3.5,3.5 0 0 1 71,71.5 A3.5,3.5 0 0 1 67.5,75 H40.5 A3.5,3.5 0 0 1 37,71.5 A3.5,3.5 0 0 1 40.5,68 Z"
+        android:fillColor="#FF000000" />
+    <!-- sparkle (white-knockout ring so it separates from page) -->
+    <path android:pathData="M72,22 C72.8,27.8 74.2,29.2 80,30.5 C74.2,31.8 72.8,33.2 72,39 C71.2,33.2 69.8,31.8 64,30.5 C69.8,29.2 71.2,27.8 72,22 Z"
+        android:fillColor="#FF000000" android:strokeLineJoin="round" android:strokeWidth="1" android:strokeColor="#FF000000" />
 </vector>

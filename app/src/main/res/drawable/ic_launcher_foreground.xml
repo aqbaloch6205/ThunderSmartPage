@@ -3,22 +3,39 @@
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- frosted glass card -->
-    <path android:pathData="M40,26 H68 A14,14 0 0 1 82,40 V68 A14,14 0 0 1 68,82 H40 A14,14 0 0 1 26,68 V40 A14,14 0 0 1 40,26 Z"
+    <!-- frosted glass page -->
+    <path android:pathData="M40,27 H68 A9,9 0 0 1 77,36 V72 A9,9 0 0 1 68,81 H40 A9,9 0 0 1 31,72 V36 A9,9 0 0 1 40,27 Z"
         android:fillColor="#2BFFFFFF"
-        android:strokeColor="#66FFFFFF"
+        android:strokeColor="#80FFFFFF"
         android:strokeWidth="1.2" />
-    <path android:pathData="M40,27 H68 A13,13 0 0 1 81,40 V46 H27 V40 A13,13 0 0 1 40,27 Z"
-        android:fillColor="#1AFFFFFF" />
-    <!-- lightning glyph -->
-    <path android:pathData="M58.5,32 L42,57 L51.5,57 L47,77 L66,50 L56.5,50 Z"
-        android:strokeLineJoin="round" android:strokeWidth="2" android:strokeColor="#FFFFFFFF">
+    <!-- top sheen -->
+    <path android:pathData="M40,28 H68 A8,8 0 0 1 76,36 V44 H32 V36 A8,8 0 0 1 40,28 Z"
+        android:fillColor="#18FFFFFF" />
+    <!-- widget: header bar -->
+    <path android:pathData="M40.5,33 H67.5 A3.5,3.5 0 0 1 71,36.5 V36.5 A3.5,3.5 0 0 1 67.5,40 H40.5 A3.5,3.5 0 0 1 37,36.5 V36.5 A3.5,3.5 0 0 1 40.5,33 Z"
+        android:fillColor="#B3FFFFFF" />
+    <!-- widget: big tile -->
+    <path android:pathData="M41,45 H51 A4,4 0 0 1 55,49 V59 A4,4 0 0 1 51,63 H41 A4,4 0 0 1 37,59 V49 A4,4 0 0 1 41,45 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="54" android:startY="32"
-                android:endX="54" android:endY="77">
+            <gradient android:type="linear" android:startX="37" android:startY="45"
+                android:endX="55" android:endY="63">
                 <item android:offset="0" android:color="#FFFFFFFF" />
                 <item android:offset="1" android:color="#FFBFE6FF" />
             </gradient>
         </aapt:attr>
     </path>
+    <!-- widget: two small tiles -->
+    <path android:pathData="M62.5,45 H67.5 A3.5,3.5 0 0 1 71,48.5 V50 A3.5,3.5 0 0 1 67.5,53.5 H62.5 A3.5,3.5 0 0 1 59,50 V48.5 A3.5,3.5 0 0 1 62.5,45 Z"
+        android:fillColor="#E6FFFFFF" />
+    <path android:pathData="M62.5,55 H67.5 A3.5,3.5 0 0 1 71,58.5 V59.5 A3.5,3.5 0 0 1 67.5,63 H62.5 A3.5,3.5 0 0 1 59,59.5 V58.5 A3.5,3.5 0 0 1 62.5,55 Z"
+        android:fillColor="#99FFFFFF" />
+    <!-- widget: bottom bar -->
+    <path android:pathData="M40.5,68 H67.5 A3.5,3.5 0 0 1 71,71.5 V71.5 A3.5,3.5 0 0 1 67.5,75 H40.5 A3.5,3.5 0 0 1 37,71.5 V71.5 A3.5,3.5 0 0 1 40.5,68 Z"
+        android:fillColor="#59FFFFFF" />
+    <path android:pathData="M40.5,68 H54 V75 H40.5 A3.5,3.5 0 0 1 37,71.5 A3.5,3.5 0 0 1 40.5,68 Z"
+        android:fillColor="#CCFFFFFF" />
+    <!-- smart sparkle -->
+    <path android:pathData="M72,24 C72.7,28.6 74.4,30.3 79,31 C74.4,31.7 72.7,33.4 72,38 C71.3,33.4 69.6,31.7 65,31 C69.6,30.3 71.3,28.6 72,24 Z"
+        android:fillColor="#FFFFFFFF" android:strokeColor="#FF2AA7E8" android:strokeWidth="1.2"
+        android:strokeLineJoin="round" />
 </vector>
