@@ -88,6 +88,21 @@ internal class PageContent(
     private val starters = ArrayList<(Long) -> Unit>()
     private val toggles = ArrayList<Toggle>()
 
+    // widget layout: which widgets are on the page and in what order (edit screen); rebuilt by populate()
+    private class Widget(val id: String, val title: String, val kind: Int, val color: Int)
+
+    private val catalog = listOf(
+        Widget("toggles", "Quick buttons", Glyph.SETTINGS, Color.rgb(10, 132, 255)),
+        Widget("today", "Today", Glyph.CALENDAR, Color.rgb(234, 67, 53)),
+        Widget("recent", "Recent from home", Glyph.TIMER, Color.rgb(255, 149, 0)),
+        Widget("water", "Water", Glyph.DROP, Color.rgb(41, 168, 224)),
+        Widget("battery", "Battery", Glyph.BATTERY, Color.rgb(52, 199, 89)),
+        Widget("storage", "Storage and memory", Glyph.STORAGE, Color.rgb(142, 90, 220))
+    )
+    private val widgetViews = ArrayList<View>()
+    private var pageCol: LinearLayout? = null
+    private var layoutDirty = false
+
     // torch
     private var torchOn = false
     private var torchId: String? = null
@@ -274,12 +289,8 @@ internal class PageContent(
         }
 
         add(headerBlock(), 18f)
-        add(togglesCard())
-        add(todayCard())
-        if (recentPkgs.isNotEmpty()) add(recentCard())
-        add(waterCard())
-        add(batteryCard())
-        add(donutRow())
+        pageCol = col
+        populate(false)
 
         val scroll = ScrollView(activity).apply {
             isVerticalScrollBarEnabled = false
@@ -321,6 +332,58 @@ internal class PageContent(
         )
         rootView = root
         return root
+    }
+
+    // ---- widget layout
+
+    private fun layoutOrder(): MutableList<String> {
+        val saved = (prefs.getString("widget_order", null) ?: "").split(',').filter { id -> catalog.any { it.id == id } }.distinct()
+        return (saved + catalog.map { it.id }.filter { it !in saved }).toMutableList()
+    }
+
+    private fun layoutOff(): MutableSet<String> =
+        (prefs.getString("widget_off", null) ?: "").split(',').filter { it.isNotEmpty() }.toMutableSet()
+
+    private fun saveLayout(order: List<String>, off: Set<String>) {
+        prefs.edit().putString("widget_order", order.joinToString(",")).putString("widget_off", off.joinToString(",")).apply()
+        layoutDirty = true
+    }
+
+    private fun buildWidget(id: String): View? = when (id) {
+        "toggles" -> togglesCard()
+        "today" -> todayCard()
+        "recent" -> if (recentPkgs.isNotEmpty()) recentCard() else null
+        "water" -> waterCard()
+        "battery" -> batteryCard()
+        "storage" -> donutRow()
+        else -> null
+    }
+
+    /** (Re)builds the widget cards under the greeting from the saved order, skipping the ones switched off. */
+    private fun populate(animate: Boolean) {
+        val c = pageCol ?: return
+        widgetViews.forEach { c.removeView(it); items.remove(it) }
+        widgetViews.clear()
+        starters.clear()
+        toggles.clear()
+        waterText = null; waterSub = null; waterBar = null; torchToggle = null
+        val off = layoutOff()
+        for (id in layoutOrder()) {
+            if (id in off) continue
+            val v = buildWidget(id) ?: continue
+            widgetViews += v
+            c.addView(v, lp().apply { bottomMargin = dpi(12f) })
+        }
+        items.addAll(minOf(1, items.size), widgetViews)
+        if (animate) {
+            widgetViews.forEachIndexed { i, v ->
+                v.alpha = 0f
+                v.translationY = dp(18f)
+                v.animate().alpha(1f).translationY(0f).setStartDelay(i * 50L).setDuration(380).setInterpolator(ease).start()
+            }
+            starters.forEachIndexed { i, st -> st(120L + i * 60L) }
+            toggles.forEach { it.refresh() }
+        }
     }
 
     private fun onKeyboard(insets: WindowInsets) {
@@ -436,6 +499,8 @@ internal class PageContent(
     private fun initTorch() {
         try {
             val cm = activity.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+            torchCb?.let { cm.unregisterTorchCallback(it) }
+            torchCb = null
             torchId = cm.cameraIdList.firstOrNull {
                 val ch = cm.getCameraCharacteristics(it)
                 ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
@@ -665,10 +730,11 @@ internal class PageContent(
         return b
     }
 
-    /** Edit screen (skeleton for now): add, remove and reorder will live here. */
+    /** Edit screen: switch widgets on or off and move them up or down. Changes are saved at once and applied to the page when it closes. */
     private fun openEditMode() {
         val root = rootView ?: return
         if (editOverlay != null || searching || waterOverlay != null) return
+        layoutDirty = false
         val ov = FrameLayout(activity).apply {
             isClickable = true
             setOnClickListener { closeEditMode() }
@@ -680,17 +746,91 @@ internal class PageContent(
             isClickable = true
         }
         card.addView(header(Glyph.EDIT, blue, "Edit widgets"))
-        card.addView(
-            label("Add, remove and reorder your widgets here. Coming in the next step.", 15f, secondary),
-            lp().apply { topMargin = dpi(14f) }
-        )
+        val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = false
+            addView(list, ViewGroup.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        card.addView(scroll, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(10f) })
+
+        fun miniButton(text: String, enabled: Boolean, color: Int, onClick: () -> Unit): View = TextView(activity).apply {
+            this.text = text
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTextColor(color)
+            alpha = if (enabled) 1f else 0.28f
+            if (enabled) { isClickable = true; setOnClickListener { onClick() } }
+        }
+
+        fun row(w: Widget, buttons: List<View>): View {
+            val r = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val badge = FrameLayout(activity).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.RECTANGLE; cornerRadius = dp(9f); setColor(w.color) }
+            }
+            badge.addView(Glyph(activity, w.kind, Color.WHITE), FrameLayout.LayoutParams(dpi(20f), dpi(20f), Gravity.CENTER))
+            r.addView(badge, LinearLayout.LayoutParams(dpi(32f), dpi(32f)))
+            val title = if (w.id == "recent" && recentPkgs.isEmpty()) w.title + " (shows after you open an app)" else w.title
+            r.addView(
+                label(title, 15.5f, primary),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dpi(12f) }
+            )
+            buttons.forEach { r.addView(it, LinearLayout.LayoutParams(dpi(40f), dpi(44f))) }
+            return r
+        }
+
+        fun sectionLabel(t: String, top: Float) = label(t.uppercase(Locale.getDefault()), 12f, secondary, true).apply {
+            letterSpacing = 0.08f
+            layoutParams = lp().apply { topMargin = dpi(top); bottomMargin = dpi(2f) }
+        }
+
+        lateinit var render: () -> Unit
+        render = {
+            list.removeAllViews()
+            val order = layoutOrder()
+            val off = layoutOff()
+            val on = order.filter { it !in off }
+            list.addView(sectionLabel("On your page", 4f))
+            if (on.isEmpty()) list.addView(label("Nothing here yet. Add a widget below.", 14f, secondary), lp().apply { topMargin = dpi(8f); bottomMargin = dpi(4f) })
+            on.forEachIndexed { i, id ->
+                val w = catalog.first { it.id == id }
+                fun move(delta: Int) {
+                    val o = layoutOrder()
+                    val a = o.indexOf(id)
+                    val b = o.indexOf(on[i + delta])
+                    o[a] = on[i + delta]; o[b] = id
+                    saveLayout(o, layoutOff())
+                    render()
+                }
+                list.addView(
+                    row(w, listOf(
+                        miniButton("↑", i > 0, blue) { move(-1) },
+                        miniButton("↓", i < on.size - 1, blue) { move(1) },
+                        miniButton("−", true, Color.rgb(234, 67, 53)) { saveLayout(layoutOrder(), layoutOff().apply { add(id) }); render() }
+                    )),
+                    lp()
+                )
+            }
+            val hidden = order.filter { it in off }
+            if (hidden.isNotEmpty()) {
+                list.addView(sectionLabel("Available", 14f))
+                hidden.forEach { id ->
+                    val w = catalog.first { it.id == id }
+                    list.addView(
+                        row(w, listOf(miniButton("+", true, Color.rgb(52, 199, 89)) { saveLayout(layoutOrder(), layoutOff().apply { remove(id) }); render() })),
+                        lp()
+                    )
+                }
+            }
+        }
+        render()
+
         card.addView(
             label("Done", 16f, blue, true).apply {
                 gravity = Gravity.CENTER
                 isClickable = true
                 setOnClickListener { closeEditMode() }
             },
-            LinearLayout.LayoutParams(-1, dpi(44f)).apply { topMargin = dpi(14f) }
+            LinearLayout.LayoutParams(-1, dpi(44f)).apply { topMargin = dpi(12f) }
         )
         ov.addView(
             card,
@@ -713,6 +853,10 @@ internal class PageContent(
         val ov = editOverlay ?: return
         editOverlay = null
         ov.isClickable = false
+        if (layoutDirty) {
+            layoutDirty = false
+            populate(true)
+        }
         ov.animate().alpha(0f).setDuration(200).withEndAction { rootView?.removeView(ov) }.start()
     }
 
