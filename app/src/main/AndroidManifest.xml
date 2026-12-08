@@ -10,7 +10,8 @@
     <application
         android:label="Thunder Smart Page"
         android:allowBackup="false"
-        android:hasCode="true">
+        android:hasCode="true"
+        android:enableOnBackInvokedCallback="false">
 
         <!-- The launcher (system app) binds to this and drives the -1 page. Callers that are not system apps are refused in PageService. -->
         <service

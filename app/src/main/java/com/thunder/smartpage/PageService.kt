@@ -29,13 +29,21 @@ class PageService : Service() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         // the launcher went away: never leave a full-screen window behind
-        main.post { overlay.close(false) }
+        main.post { overlay.reset() }
         return false
     }
 
     override fun onDestroy() {
-        overlay.close(false)
+        overlay.reset()
         super.onDestroy()
+    }
+
+    private fun canShow() = Settings.canDrawOverlays(this) ||
+        checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        overlay.reset() // theme / size changed: the hidden window is stale
     }
 
     /** Only system apps (the launcher) may drive the page. */
@@ -59,7 +67,7 @@ class PageService : Service() {
 
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code < Proto.BEGIN || code > Proto.SHOWING) return super.onTransact(code, data, reply, flags)
+            if (code < Proto.BEGIN || code > Proto.PREPARE) return super.onTransact(code, data, reply, flags)
             if (!callerAllowed()) {
                 GlassLog.e("refused caller uid ${getCallingUid()}")
                 reply?.writeNoException()
@@ -70,8 +78,7 @@ class PageService : Service() {
             when (code) {
                 Proto.BEGIN -> {
                     val cb = data.readStrongBinder()
-                    val ok = Settings.canDrawOverlays(this@PageService) ||
-                        checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val ok = canShow()
                     if (ok) main.post { overlay.begin(cb) } else GlassLog.e("no overlay permission: neither SYSTEM_ALERT_WINDOW nor INTERNAL_SYSTEM_WINDOW granted")
                     reply?.writeNoException()
                     reply?.writeInt(if (ok) 1 else 0)
@@ -93,6 +100,7 @@ class PageService : Service() {
                     val pkg = data.readString()
                     if (pkg != null) main.post { overlay.recordLaunch(pkg) }
                 }
+                Proto.PREPARE -> main.post { if (canShow()) overlay.prepare() }
                 Proto.SHOWING -> {
                     reply?.writeNoException()
                     reply?.writeInt(if (overlay.isShowing()) 1 else 0)

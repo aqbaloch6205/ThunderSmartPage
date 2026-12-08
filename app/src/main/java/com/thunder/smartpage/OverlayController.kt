@@ -15,6 +15,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.IBinder
@@ -57,6 +58,12 @@ internal class OverlayController(private val service: Service) {
     private var anim: ValueAnimator? = null
     private var wallpaper: Bitmap? = null
     private var wallpaperAt = 0L
+    private var prepared: PageRoot? = null
+    private var preparedAt = 0L
+    private var dirty = false
+    private var screenWidth = 1
+    private var blurStep = -1
+    private val warm = Runnable { prepare() }
 
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
@@ -73,65 +80,105 @@ internal class OverlayController(private val service: Service) {
         list.add(0, pkg)
         while (list.size > PageService.MAX_RECENT) list.removeAt(list.size - 1)
         prefs.edit().putString(PageService.KEY_RECENT, list.joinToString(",")).apply()
+        dirty = true
     }
 
     // ------------------------------------------------------------------ launcher -> us
 
-    fun begin(cb: IBinder?) {
-        if (root != null) close(false)
-        callback = cb
-        try {
-            deathRecipient = IBinder.DeathRecipient { main.post { close(false) } }.also { cb?.linkToDeath(it, 0) }
-        } catch (_: Throwable) {
-        }
+    /** Builds the window ahead of time and keeps it GONE, so a swipe only has to show it. */
+    fun prepare() {
+        main.removeCallbacks(warm)
+        if (root != null) return
+        if (prepared != null && !dirty && System.currentTimeMillis() - preparedAt < 60_000L) return
+        discard()
         val display = service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         val wctx = service.createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
         val themed = ContextThemeWrapper(wctx, android.R.style.Theme_DeviceDefault_DayNight)
         val manager = wctx.getSystemService(WindowManager::class.java)
-        val insets = manager.currentWindowMetrics.windowInsets
-        val top = insets.getInsets(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
-        val bottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+        val metrics = manager.currentWindowMetrics
+        screenWidth = metrics.bounds.width().coerceAtLeast(1)
+        val top = metrics.windowInsets.getInsets(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
+        val bottom = metrics.windowInsets.getInsets(WindowInsets.Type.navigationBars()).bottom
+        val blur = Build.VERSION.SDK_INT >= 31 && manager.isCrossWindowBlurEnabled
 
-        val r = PageRoot(themed, top, bottom)
+        val r = PageRoot(themed, top, bottom, blur)
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-            PixelFormat.TRANSLUCENT
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, HIDDEN_FLAGS, PixelFormat.TRANSLUCENT
         ).apply {
             title = "ThunderSmartPage"
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             setFitInsetsTypes(0)
+            if (blur && Build.VERSION.SDK_INT >= 31) {
+                flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                blurBehindRadius = 0
+            }
         }
-        root = r
-        wm = manager
-        opened = false
-        closing = false
-        progress = 0f
-        lastSent = -1f
-        r.translationX = -10000f // off-screen until the first layout
+        r.visibility = View.GONE
         try {
             manager.addView(r, lp)
         } catch (t: Throwable) {
             GlassLog.e("addView failed", t)
-            root = null
             return
         }
-        r.post { setProgress(progress) }
+        wm = manager
+        prepared = r
+        preparedAt = System.currentTimeMillis()
+        dirty = false
+        if (!blur) loadWallpaper(r)
+    }
+
+    private fun discard() {
+        val r = prepared ?: return
+        prepared = null
+        r.content.release()
+        try { wm?.removeViewImmediate(r) } catch (_: Throwable) { }
+    }
+
+    /** Everything away, including the hidden window. */
+    fun reset() {
+        close(false)
+        main.removeCallbacks(warm)
+        discard()
+    }
+
+    fun begin(cb: IBinder?) {
+        if (root != null) close(false)
+        callback = cb
+        try {
+            deathRecipient = IBinder.DeathRecipient { main.post { reset() } }.also { cb?.linkToDeath(it, 0) }
+        } catch (_: Throwable) {
+        }
+        main.removeCallbacks(warm)
+        if (prepared == null) prepare() // a stale hidden window is still used: speed beats a minute-old battery number
+        val r = prepared
+        if (r == null) {
+            notify(Proto.CB_CLOSED) { }
+            return
+        }
+        prepared = null
+        root = r
+        opened = false
+        closing = false
+        progress = 0f
+        lastSent = -1f
+        blurStep = -1
+        r.translationX = -screenWidth.toFloat()
+        r.visibility = View.VISIBLE
         r.content.playIn()
         main.postDelayed(watchdog, 12000L)
         try {
             service.registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), Context.RECEIVER_NOT_EXPORTED)
         } catch (_: Throwable) {
         }
-        loadWallpaper(r)
         GlassLog.d("page begin")
     }
 
     fun scroll(p: Float) {
         if (root == null || closing) return
+        main.removeCallbacks(watchdog)
+        main.postDelayed(watchdog, 12000L)
         anim?.cancel()
         setProgress(p)
     }
@@ -147,7 +194,7 @@ internal class OverlayController(private val service: Service) {
         val r = root ?: return
         if (closing && animated) return
         closing = true
-        if (!animated || r.width == 0) {
+        if (!animated) {
             anim?.cancel()
             remove()
             return
@@ -167,11 +214,27 @@ internal class OverlayController(private val service: Service) {
     private fun setProgress(p: Float) {
         val r = root ?: return
         progress = p.coerceIn(0f, 1f)
-        val w = r.width.toFloat().coerceAtLeast(1f)
+        val w = if (r.width > 0) r.width.toFloat() else screenWidth.toFloat()
         r.translationX = -(1f - progress) * w
+        setBlur(r, progress)
         if (abs(progress - lastSent) > 0.002f || progress == 0f || progress == 1f) {
             lastSent = progress
             notify(Proto.CB_PROGRESS) { it.writeFloat(progress) }
+        }
+    }
+
+    /** Frosted wallpaper behind the page, growing with the swipe. In steps: every change is a window relayout. */
+    private fun setBlur(r: PageRoot, p: Float) {
+        if (Build.VERSION.SDK_INT < 31 || !r.blur) return
+        val step = (p * BLUR_STEPS + 0.5f).toInt()
+        if (step == blurStep) return
+        blurStep = step
+        try {
+            val lp = r.layoutParams as WindowManager.LayoutParams
+            lp.blurBehindRadius = BLUR_RADIUS * step / BLUR_STEPS
+            wm?.updateViewLayout(r, lp)
+        } catch (t: Throwable) {
+            GlassLog.e("blur update failed", t)
         }
     }
 
@@ -225,7 +288,7 @@ internal class OverlayController(private val service: Service) {
         notify(Proto.CB_CLOSED) { }
         callback = null
         deathRecipient = null
-        wm = null
+        main.postDelayed(warm, 350L) // ready for the next swipe
         GlassLog.d("page removed")
     }
 
@@ -265,7 +328,7 @@ internal class OverlayController(private val service: Service) {
                 d.draw(c)
                 wallpaper = bmp
                 wallpaperAt = System.currentTimeMillis()
-                main.post { if (root === r) r.setWallpaper(bmp, true) }
+                main.post { if (root === r || prepared === r) r.setWallpaper(bmp, true) }
             } catch (t: Throwable) {
                 GlassLog.d("wallpaper not available: $t")
             }
@@ -274,7 +337,7 @@ internal class OverlayController(private val service: Service) {
 
     // ------------------------------------------------------------------ the window's root view
 
-    private inner class PageRoot(ctx: Context, top: Int, bottom: Int) : FrameLayout(ctx) {
+    private inner class PageRoot(ctx: Context, top: Int, bottom: Int, val blur: Boolean) : FrameLayout(ctx) {
         private val density = resources.displayMetrics.density
         private val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         private val primary = if (night) Color.WHITE else Color.rgb(27, 28, 32)
@@ -293,12 +356,15 @@ internal class OverlayController(private val service: Service) {
         init {
             isClickable = true
             isFocusable = true
-            setBackgroundColor(baseColor) // fully opaque: nothing of the home screen shows through
-            addView(wallView, LayoutParams(-1, -1))
+            // with blur the launcher slides its icons away and only the frosted wallpaper stays behind; without it, stay opaque
+            if (!blur) {
+                setBackgroundColor(baseColor)
+                addView(wallView, LayoutParams(-1, -1))
+            }
             // tint over the wallpaper (keeps the cards readable)
-            addView(View(ctx).apply { setBackgroundColor(if (night) Color.argb(170, 12, 14, 20) else Color.argb(185, 240, 243, 250)) }, LayoutParams(-1, -1))
+            addView(View(ctx).apply { setBackgroundColor(if (night) Color.argb(if (blur) 90 else 170, 12, 14, 20) else Color.argb(if (blur) 110 else 185, 240, 243, 250)) }, LayoutParams(-1, -1))
             content = PageContent(
-                ctx, night, primary, secondary, top, bottom,
+                ctx, night, primary, secondary, top, bottom, blur,
                 PageService.recent(ctx).filter { ctx.packageManager.getLaunchIntentForPackage(it) != null }.take(5)
             ) { close(true) }
             addView(content.view, LayoutParams(-1, -1))
@@ -378,5 +444,12 @@ internal class OverlayController(private val service: Service) {
             }
             return true
         }
+    }
+
+    private companion object {
+        const val BLUR_RADIUS = 90
+        const val BLUR_STEPS = 12
+        const val HIDDEN_FLAGS = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
     }
 }

@@ -31,6 +31,8 @@ internal object Proto {
     const val RECORD = 5     // in: string package (app opened from home). Oneway.
     const val SHOWING = 6    // out: int. Sync.
 
+    const val PREPARE = 7    // build the (hidden) window ahead of the next swipe. Oneway.
+
     // page service -> launcher (callback binder)
     const val CB_PROGRESS = 1 // float 0..1
     const val CB_OPENED = 2

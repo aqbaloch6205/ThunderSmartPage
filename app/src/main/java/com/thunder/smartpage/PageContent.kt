@@ -1,5 +1,9 @@
 package com.thunder.smartpage
 
+import android.view.WindowManager
+import android.view.KeyEvent
+import android.os.Build
+import android.graphics.PixelFormat
 import android.animation.ValueAnimator
 import android.app.ActivityManager
 import android.app.DownloadManager
@@ -67,6 +71,7 @@ internal class PageContent(
     private val secondary: Int,
     private val insetTop: Int,
     private val insetBottom: Int,
+    private val blur: Boolean,
     private val recentPkgs: List<String>,
     private val close: () -> Unit
 ) {
@@ -77,7 +82,7 @@ internal class PageContent(
     private val prefs = activity.getSharedPreferences("thunder_glass_smart", Context.MODE_PRIVATE)
     private val ease = PathInterpolator(0.2f, 0.9f, 0.25f, 1f)
     // colour of the fades at the top / bottom (the page itself is a lighter, blurred tint, see OverlayController)
-    private val sheetColor = if (night) Color.argb(205, 12, 14, 20) else Color.argb(205, 242, 245, 252)
+    private val sheetColor = if (night) Color.argb(if (blur) 120 else 205, 12, 14, 20) else Color.argb(if (blur) 130 else 205, 242, 245, 252)
     private val track = if (night) Color.argb(54, 255, 255, 255) else Color.argb(46, 60, 70, 90)
     private val blue = Color.rgb(10, 132, 255)
 
@@ -121,19 +126,13 @@ internal class PageContent(
     private var topInsetPx = 0
     private var bottomInsetPx = 0
 
+    private val searchWindows = ArrayList<View>()
+
     val view: View = build()
 
     // ---- public
 
     fun playIn() {
-        items.forEachIndexed { i, v ->
-            v.alpha = 0f
-            v.translationY = dp(30f)
-            v.scaleX = 0.97f
-            v.scaleY = 0.97f
-            v.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
-                .setStartDelay(50L + i * 55L).setDuration(560).setInterpolator(ease).start()
-        }
         starters.forEachIndexed { i, s -> s(260L + i * 70L) }
         toggles.forEach { it.refresh() }
         view.postDelayed({ loadApps() }, 700L)
@@ -157,6 +156,7 @@ internal class PageContent(
 
     fun release() {
         searching = false
+        searchWindows.toList().forEach { removeSearchWindow(it) }
         try {
             (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(view.windowToken, 0)
         } catch (_: Throwable) {
@@ -307,20 +307,6 @@ internal class PageContent(
             }
         )
         rootView = root
-        // the keyboard: the search results keep clear of it (the field is at the top, so it never hides)
-        try {
-            root.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
-                override fun onProgress(insets: WindowInsets, runningAnimations: MutableList<WindowInsetsAnimation>): WindowInsets {
-                    onKeyboard(insets)
-                    return insets
-                }
-            })
-            root.setOnApplyWindowInsetsListener { v, insets ->
-                onKeyboard(insets)
-                v.onApplyWindowInsets(insets)
-            }
-        } catch (_: Throwable) {
-        }
         return root
     }
 
@@ -689,9 +675,26 @@ internal class PageContent(
         val barTop = topInsetPx + dpi(10f)
         searchFromY = (pl[1] - rl[1] - barTop).toFloat()
 
-        val ov = FrameLayout(activity)
+        // search is its own window: Back closes it, and the keyboard has a normal focused window to talk to
+        val ov = object : FrameLayout(activity) {
+            override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+                if (event.keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEventPreIme(event)
+                if (event.action == KeyEvent.ACTION_UP) closeSearch()
+                return true
+            }
+        }
+        ov.setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            override fun onProgress(insets: WindowInsets, runningAnimations: MutableList<WindowInsetsAnimation>): WindowInsets {
+                onKeyboard(insets)
+                return insets
+            }
+        })
+        ov.setOnApplyWindowInsetsListener { v, insets ->
+            onKeyboard(insets)
+            v.onApplyWindowInsets(insets)
+        }
         val bg = View(activity).apply {
-            setBackgroundColor(if (night) Color.argb(244, 14, 16, 22) else Color.argb(246, 244, 246, 252))
+            setBackgroundColor(if (night) Color.argb(if (blur) 150 else 244, 14, 16, 22) else Color.argb(if (blur) 170 else 246, 244, 246, 252))
             alpha = 0f
             isClickable = true
         }
@@ -762,7 +765,10 @@ internal class PageContent(
         searchScroll = sv
         searchList = list
         searchEt = et
-        root.addView(ov, FrameLayout.LayoutParams(-1, -1))
+        if (!addSearchWindow(ov)) {
+            searching = false
+            return
+        }
         updateResults("")
 
         // the field glides up from the pill, the page fades in behind it, the results rise in
@@ -805,11 +811,45 @@ internal class PageContent(
         bar?.animate()?.translationY(from)?.setDuration(340)?.setInterpolator(ease)?.start()
         pill?.animate()?.alpha(1f)?.setStartDelay(200)?.setDuration(160)?.start()
         bg?.animate()?.alpha(0f)?.setDuration(300)?.withEndAction {
-            (ov.parent as? ViewGroup)?.removeView(ov)
+            removeSearchWindow(ov)
             pill?.alpha = 1f
         }?.start() ?: run {
-            (ov.parent as? ViewGroup)?.removeView(ov)
+            removeSearchWindow(ov)
             pill?.alpha = 1f
+        }
+    }
+
+    private fun addSearchWindow(ov: View): Boolean {
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            title = "ThunderSmartSearch"
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            setFitInsetsTypes(0)
+            if (blur && Build.VERSION.SDK_INT >= 31) {
+                flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                blurBehindRadius = 90
+            }
+        }
+        return try {
+            activity.getSystemService(WindowManager::class.java).addView(ov, lp)
+            searchWindows.add(ov)
+            true
+        } catch (t: Throwable) {
+            GlassLog.e("search window failed", t)
+            false
+        }
+    }
+
+    private fun removeSearchWindow(ov: View) {
+        if (!searchWindows.remove(ov)) return
+        try {
+            activity.getSystemService(WindowManager::class.java).removeViewImmediate(ov)
+        } catch (_: Throwable) {
         }
     }
 
@@ -1034,7 +1074,7 @@ internal class PageContent(
         val ov = waterOverlay ?: return
         waterOverlay = null
         ov.isClickable = false
-        ov.animate().alpha(0f).setDuration(200).withEndAction { (ov.parent as? ViewGroup)?.removeView(ov) }.start()
+        ov.animate().alpha(0f).setDuration(200).withEndAction { removeSearchWindow(ov) }.start()
     }
 
     /** Goal or cup size changed: redraw the water card. */
