@@ -70,8 +70,9 @@ class PageService : Service() {
             when (code) {
                 Proto.BEGIN -> {
                     val cb = data.readStrongBinder()
-                    val ok = Settings.canDrawOverlays(this@PageService)
-                    if (ok) main.post { overlay.begin(cb) } else GlassLog.e("SYSTEM_ALERT_WINDOW not granted")
+                    val ok = Settings.canDrawOverlays(this@PageService) ||
+                        checkSelfPermission("android.permission.INTERNAL_SYSTEM_WINDOW") == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (ok) main.post { overlay.begin(cb) } else GlassLog.e("no overlay permission: neither SYSTEM_ALERT_WINDOW nor INTERNAL_SYSTEM_WINDOW granted")
                     reply?.writeNoException()
                     reply?.writeInt(if (ok) 1 else 0)
                 }
