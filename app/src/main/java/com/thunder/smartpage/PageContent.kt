@@ -111,6 +111,8 @@ internal class PageContent(
     private var searching = false
     private var rootView: FrameLayout? = null
     private var pillView: View? = null
+    private var bubbleView: View? = null
+    private var editOverlay: FrameLayout? = null
     private var scrollView: ScrollView? = null
     private var searchOverlay: FrameLayout? = null
     private var searchBar: View? = null
@@ -137,7 +139,7 @@ internal class PageContent(
     }
 
     /** True while the search page or the water settings are open (they own Back). */
-    fun isSearching() = searching || waterOverlay != null
+    fun isSearching() = searching || waterOverlay != null || editOverlay != null
 
     /** Back: the search page / water settings close first. True if it was consumed here. */
     fun handleBack(): Boolean {
@@ -147,6 +149,10 @@ internal class PageContent(
         }
         if (waterOverlay != null) {
             closeWaterSettings()
+            return true
+        }
+        if (editOverlay != null) {
+            closeEditMode()
             return true
         }
         return false
@@ -295,12 +301,22 @@ internal class PageContent(
         val pill = searchPill()
         pill.scroller = scroll
         pill.content = col
-        scroll.setOnScrollChangeListener { _, _, _, _, _ -> pill.invalidate() }
+        val bubble = editBubble()
+        bubble.scroller = scroll
+        bubble.content = col
+        scroll.setOnScrollChangeListener { _, _, _, _, _ -> pill.invalidate(); bubble.invalidate() }
         items += pill
+        items += bubble
         root.addView(
             pill,
             FrameLayout.LayoutParams(-1, dpi(52f), Gravity.BOTTOM).apply {
-                marginStart = dpi(16f); marginEnd = dpi(16f); bottomMargin = bottomInset + dpi(14f)
+                marginStart = dpi(16f); marginEnd = dpi(16f + 52f + 10f); bottomMargin = bottomInset + dpi(14f)
+            }
+        )
+        root.addView(
+            bubble,
+            FrameLayout.LayoutParams(dpi(52f), dpi(52f), Gravity.BOTTOM or Gravity.END).apply {
+                marginEnd = dpi(16f); bottomMargin = bottomInset + dpi(14f)
             }
         )
         rootView = root
@@ -632,6 +648,74 @@ internal class PageContent(
 
     private fun gb(bytes: Long) = "%.1f GB".format(bytes / 1_000_000_000.0)
 
+    // ---- edit bubble and edit screen
+
+    /** Round glass button next to the search pill: opens the widgets edit screen. */
+    private fun editBubble(): FrostPill {
+        val b = FrostPill(activity, night, dp(26f)).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            isClickable = true
+            contentDescription = "Edit widgets"
+            setOnClickListener { openEditMode() }
+        }
+        pressable(b)
+        b.addView(Glyph(activity, Glyph.EDIT, secondary), LinearLayout.LayoutParams(dpi(22f), dpi(22f)))
+        bubbleView = b
+        return b
+    }
+
+    /** Edit screen (skeleton for now): add, remove and reorder will live here. */
+    private fun openEditMode() {
+        val root = rootView ?: return
+        if (editOverlay != null || searching || waterOverlay != null) return
+        val ov = FrameLayout(activity).apply {
+            isClickable = true
+            setOnClickListener { closeEditMode() }
+        }
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpi(22f), dpi(20f), dpi(22f), dpi(16f))
+            background = frost(dp(30f), true, true)
+            isClickable = true
+        }
+        card.addView(header(Glyph.EDIT, blue, "Edit widgets"))
+        card.addView(
+            label("Add, remove and reorder your widgets here. Coming in the next step.", 15f, secondary),
+            lp().apply { topMargin = dpi(14f) }
+        )
+        card.addView(
+            label("Done", 16f, blue, true).apply {
+                gravity = Gravity.CENTER
+                isClickable = true
+                setOnClickListener { closeEditMode() }
+            },
+            LinearLayout.LayoutParams(-1, dpi(44f)).apply { topMargin = dpi(14f) }
+        )
+        ov.addView(
+            card,
+            FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { marginStart = dpi(24f); marginEnd = dpi(24f) }
+        )
+        root.addView(ov, FrameLayout.LayoutParams(-1, -1))
+        editOverlay = ov
+        card.alpha = 0f
+        card.scaleX = 0.92f
+        card.scaleY = 0.92f
+        card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(380).setInterpolator(android.view.animation.OvershootInterpolator(1.4f)).start()
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 260
+            addUpdateListener { ov.setBackgroundColor(Color.argb((it.animatedFraction * 150f).toInt(), 0, 0, 0)) }
+            start()
+        }
+    }
+
+    private fun closeEditMode() {
+        val ov = editOverlay ?: return
+        editOverlay = null
+        ov.isClickable = false
+        ov.animate().alpha(0f).setDuration(200).withEndAction { rootView?.removeView(ov) }.start()
+    }
+
     // ---- search page
 
     private fun searchPill(): FrostPill {
@@ -775,6 +859,7 @@ internal class PageContent(
         // the field glides up from the pill, the page fades in behind it, the results rise in
         pill.animate().cancel()
         pill.alpha = 0f
+        bubbleView?.alpha = 0f
         bar.translationY = searchFromY
         // the field stretches like liquid on the way up and settles with a small wobble
         bar.scaleX = 0.9f
@@ -814,12 +899,15 @@ internal class PageContent(
         sv?.animate()?.alpha(0f)?.setStartDelay(0)?.setDuration(130)?.start()
         bar?.animate()?.translationY(from)?.setDuration(340)?.setInterpolator(ease)?.start()
         pill?.animate()?.alpha(1f)?.setStartDelay(200)?.setDuration(160)?.start()
+        bubbleView?.animate()?.alpha(1f)?.setStartDelay(200)?.setDuration(160)?.start()
         bg?.animate()?.alpha(0f)?.setDuration(300)?.withEndAction {
             removeSearchWindow(ov)
             pill?.alpha = 1f
+            bubbleView?.alpha = 1f
         }?.start() ?: run {
             removeSearchWindow(ov)
             pill?.alpha = 1f
+            bubbleView?.alpha = 1f
         }
     }
 
@@ -1078,7 +1166,7 @@ internal class PageContent(
         val ov = waterOverlay ?: return
         waterOverlay = null
         ov.isClickable = false
-        ov.animate().alpha(0f).setDuration(200).withEndAction { removeSearchWindow(ov) }.start()
+        ov.animate().alpha(0f).setDuration(200).withEndAction { rootView?.removeView(ov) }.start()
     }
 
     /** Goal or cup size changed: redraw the water card. */
@@ -1281,6 +1369,12 @@ internal class PageContent(
                     c.drawCircle(10.5f, 10.5f, 5.8f, stroke)
                     c.drawLine(14.8f, 14.8f, 20f, 20f, stroke)
                 }
+                EDIT -> {
+                    p.reset()
+                    p.moveTo(4.5f, 19.5f); p.lineTo(5.6f, 14.8f); p.lineTo(15.4f, 5f); p.lineTo(19f, 8.6f); p.lineTo(9.2f, 18.4f); p.close()
+                    c.drawPath(p, stroke)
+                    c.drawLine(13f, 7.4f, 16.6f, 11f, stroke)
+                }
             }
             c.restore()
         }
@@ -1301,6 +1395,7 @@ internal class PageContent(
             const val STORAGE = 12
             const val MEMORY = 13
             const val SEARCH = 14
+            const val EDIT = 15
         }
     }
 
