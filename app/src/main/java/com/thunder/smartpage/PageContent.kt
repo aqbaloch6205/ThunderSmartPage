@@ -4,6 +4,7 @@ import android.view.WindowManager
 import android.view.KeyEvent
 import android.os.Build
 import android.graphics.PixelFormat
+import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.app.ActivityManager
 import android.app.DownloadManager
@@ -41,6 +42,7 @@ import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -101,7 +103,20 @@ internal class PageContent(
     )
     private val widgetViews = ArrayList<View>()
     private var pageCol: LinearLayout? = null
-    private var layoutDirty = false
+    private var editing = false
+    private var addPill: FrostPill? = null
+    private var bubbleEditGlyph: View? = null
+    private var bubbleDoneGlyph: View? = null
+    private var sheetOverlay: FrameLayout? = null
+    private var sheetView: View? = null
+
+    // drag state (edit mode)
+    private var dragHolder: EditHolder? = null
+    private var dragList: List<EditHolder> = emptyList()
+    private var dragFrom = 0
+    private var dragTo = 0
+    private var dragStartScroll = 0
+    private var dragRawY = 0f
 
     // torch
     private var torchOn = false
@@ -127,7 +142,6 @@ internal class PageContent(
     private var rootView: FrameLayout? = null
     private var pillView: View? = null
     private var bubbleView: View? = null
-    private var editOverlay: FrameLayout? = null
     private var scrollView: ScrollView? = null
     private var searchOverlay: FrameLayout? = null
     private var searchBar: View? = null
@@ -154,7 +168,7 @@ internal class PageContent(
     }
 
     /** True while the search page or the water settings are open (they own Back). */
-    fun isSearching() = searching || waterOverlay != null || editOverlay != null
+    fun isSearching() = searching || waterOverlay != null || editing || sheetOverlay != null
 
     /** Back: the search page / water settings close first. True if it was consumed here. */
     fun handleBack(): Boolean {
@@ -166,8 +180,12 @@ internal class PageContent(
             closeWaterSettings()
             return true
         }
-        if (editOverlay != null) {
-            closeEditMode()
+        if (sheetOverlay != null) {
+            closeAddSheet()
+            return true
+        }
+        if (editing) {
+            setEditing(false)
             return true
         }
         return false
@@ -315,11 +333,20 @@ internal class PageContent(
         val bubble = editBubble()
         bubble.scroller = scroll
         bubble.content = col
-        scroll.setOnScrollChangeListener { _, _, _, _, _ -> pill.invalidate(); bubble.invalidate() }
+        val addP = addWidgetPill()
+        addP.scroller = scroll
+        addP.content = col
+        scroll.setOnScrollChangeListener { _, _, _, _, _ -> pill.invalidate(); bubble.invalidate(); addP.invalidate() }
         items += pill
         items += bubble
         root.addView(
             pill,
+            FrameLayout.LayoutParams(-1, dpi(52f), Gravity.BOTTOM).apply {
+                marginStart = dpi(16f); marginEnd = dpi(16f + 52f + 10f); bottomMargin = bottomInset + dpi(14f)
+            }
+        )
+        root.addView(
+            addP,
             FrameLayout.LayoutParams(-1, dpi(52f), Gravity.BOTTOM).apply {
                 marginStart = dpi(16f); marginEnd = dpi(16f + 52f + 10f); bottomMargin = bottomInset + dpi(14f)
             }
@@ -346,7 +373,6 @@ internal class PageContent(
 
     private fun saveLayout(order: List<String>, off: Set<String>) {
         prefs.edit().putString("widget_order", order.joinToString(",")).putString("widget_off", off.joinToString(",")).apply()
-        layoutDirty = true
     }
 
     private fun buildWidget(id: String): View? = when (id) {
@@ -360,7 +386,7 @@ internal class PageContent(
     }
 
     /** (Re)builds the widget cards under the greeting from the saved order, skipping the ones switched off. */
-    private fun populate(animate: Boolean) {
+    private fun populate(animate: Boolean, highlightId: String? = null) {
         val c = pageCol ?: return
         widgetViews.forEach { c.removeView(it); items.remove(it) }
         widgetViews.clear()
@@ -371,8 +397,11 @@ internal class PageContent(
         for (id in layoutOrder()) {
             if (id in off) continue
             val v = buildWidget(id) ?: continue
-            widgetViews += v
-            c.addView(v, lp().apply { bottomMargin = dpi(12f) })
+            val h = EditHolder(id)
+            h.addView(v, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            widgetViews += h
+            c.addView(h, lp().apply { bottomMargin = dpi(12f) })
+            if (editing) applyEdit(h, true, false)
         }
         items.addAll(minOf(1, items.size), widgetViews)
         if (animate) {
@@ -383,6 +412,17 @@ internal class PageContent(
             }
             starters.forEachIndexed { i, st -> st(120L + i * 60L) }
             toggles.forEach { it.refresh() }
+        } else {
+            starters.forEachIndexed { i, st -> st(100L + i * 40L) }
+            toggles.forEach { it.refresh() }
+        }
+        if (highlightId != null) {
+            widgetViews.firstOrNull { (it as? EditHolder)?.id == highlightId }?.let { v ->
+                v.alpha = 0f
+                v.scaleX = 0.85f
+                v.scaleY = 0.85f
+                v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(420).setInterpolator(android.view.animation.OvershootInterpolator(1.6f)).start()
+            }
         }
     }
 
@@ -715,149 +755,378 @@ internal class PageContent(
 
     // ---- edit bubble and edit screen
 
-    /** Round glass button next to the search pill: opens the widgets edit screen. */
+    // ---- in-page edit mode: drag cards to reorder, x to remove, bottom sheet to add
+
+    /** A widget card plus its remove badge. In edit mode it swallows touches: long-press drags it, the badge removes it. */
+    private inner class EditHolder(val id: String) : FrameLayout(activity) {
+        var editMode = false
+        var wiggle: ObjectAnimator? = null
+        var downRawY = 0f
+        private var downX = 0f
+        private var downY = 0f
+        private var toBadge = false
+        var dragging = false
+        private val slop = ViewConfiguration.get(activity).scaledTouchSlop
+        val badge = TextView(activity).apply {
+            text = "×"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTextColor(Color.WHITE)
+            includeFontPadding = false
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(70, 74, 86))
+                setStroke(dpi(1.5f), Color.WHITE)
+            }
+            visibility = View.GONE
+            isClickable = true
+            setOnClickListener { removeWidget(this@EditHolder) }
+        }
+        private val longPress = Runnable { startDrag(this) }
+
+        init {
+            addView(badge, LayoutParams(dpi(28f), dpi(28f), Gravity.TOP or Gravity.START))
+        }
+
+        private fun hitBadge(x: Float, y: Float) = x < badge.right + dp(10f) && y < badge.bottom + dp(10f)
+
+        override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+            if (!editMode) return false
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) toBadge = hitBadge(e.x, e.y)
+            return !toBadge
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (!editMode) return super.onTouchEvent(e)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.x; downY = e.y; downRawY = e.rawY
+                    dragging = false
+                    postDelayed(longPress, 260L)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (dragging) dragMove(e.rawY)
+                    else if (Math.abs(e.x - downX) > slop || Math.abs(e.y - downY) > slop) removeCallbacks(longPress)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    removeCallbacks(longPress)
+                    if (dragging) dropDrag()
+                }
+            }
+            return true
+        }
+    }
+
+    private fun applyEdit(h: EditHolder, on: Boolean, animate: Boolean) {
+        h.editMode = on
+        val card = h.getChildAt(0) ?: return
+        h.wiggle?.cancel()
+        h.wiggle = null
+        if (on) {
+            h.badge.visibility = View.VISIBLE
+            if (animate) { h.badge.alpha = 0f; h.badge.animate().alpha(1f).setDuration(220).start() } else h.badge.alpha = 1f
+            card.animate().scaleX(0.95f).scaleY(0.95f).setDuration(if (animate) 240L else 0L).setInterpolator(ease).start()
+            h.wiggle = ObjectAnimator.ofFloat(card, View.ROTATION, -0.6f, 0.6f).apply {
+                duration = 130L + (Math.random() * 50).toLong()
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                start()
+                currentPlayTime = (Math.random() * 130).toLong()
+            }
+        } else {
+            h.badge.visibility = View.GONE
+            card.rotation = 0f
+            card.animate().scaleX(1f).scaleY(1f).setDuration(if (animate) 240L else 0L).setInterpolator(ease).start()
+        }
+    }
+
+    /** Bubble: pencil opens edit mode, tick (same spot) leaves it. The search pill is swapped for "Add widget" meanwhile. */
+    private fun setEditing(on: Boolean) {
+        if (editing == on) return
+        if (on && (searching || waterOverlay != null)) return
+        editing = on
+        widgetViews.forEach { (it as? EditHolder)?.let { h -> applyEdit(h, on, true) } }
+        val pill = pillView
+        val add = addPill
+        bubbleEditGlyph?.visibility = if (on) View.GONE else View.VISIBLE
+        bubbleDoneGlyph?.visibility = if (on) View.VISIBLE else View.GONE
+        if (on) {
+            pill?.isClickable = false
+            pill?.animate()?.alpha(0f)?.setDuration(160)?.withEndAction { if (editing) pill?.visibility = View.INVISIBLE }?.start()
+            add?.visibility = View.VISIBLE
+            add?.alpha = 0f
+            add?.animate()?.alpha(1f)?.setDuration(220)?.setStartDelay(80)?.start()
+            try { view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK) } catch (_: Throwable) {}
+        } else {
+            closeAddSheet()
+            add?.animate()?.alpha(0f)?.setStartDelay(0)?.setDuration(140)?.withEndAction { if (!editing) add?.visibility = View.INVISIBLE }?.start()
+            pill?.visibility = View.VISIBLE
+            pill?.isClickable = true
+            pill?.animate()?.alpha(1f)?.setStartDelay(60)?.setDuration(220)?.start()
+        }
+    }
+
+    /** Round glass button next to the search pill: pencil = edit widgets, tick = done. */
     private fun editBubble(): FrostPill {
         val b = FrostPill(activity, night, dp(26f)).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             isClickable = true
             contentDescription = "Edit widgets"
-            setOnClickListener { openEditMode() }
+            setOnClickListener { setEditing(!editing) }
         }
         pressable(b)
-        b.addView(Glyph(activity, Glyph.EDIT, secondary), LinearLayout.LayoutParams(dpi(22f), dpi(22f)))
+        val pencil = Glyph(activity, Glyph.EDIT, secondary)
+        val tick = Glyph(activity, Glyph.CHECK, blue).apply { visibility = View.GONE }
+        b.addView(pencil, LinearLayout.LayoutParams(dpi(22f), dpi(22f)))
+        b.addView(tick, LinearLayout.LayoutParams(dpi(24f), dpi(24f)))
+        bubbleEditGlyph = pencil
+        bubbleDoneGlyph = tick
         bubbleView = b
         return b
     }
 
-    /** Edit screen: switch widgets on or off and move them up or down. Changes are saved at once and applied to the page when it closes. */
-    private fun openEditMode() {
+    /** Takes the place of the search pill in edit mode. */
+    private fun addWidgetPill(): FrostPill {
+        val p = FrostPill(activity, night, dp(26f)).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            isClickable = true
+            visibility = View.INVISIBLE
+            setOnClickListener { showAddSheet() }
+        }
+        pressable(p)
+        p.addView(Glyph(activity, Glyph.PLUS, blue), LinearLayout.LayoutParams(dpi(20f), dpi(20f)))
+        p.addView(
+            label("Add widget", 16f, blue, true),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dpi(10f) }
+        )
+        addPill = p
+        return p
+    }
+
+    // ---- remove
+
+    private fun removeWidget(h: EditHolder) {
+        val c = pageCol ?: return
+        if (dragHolder != null) return
+        val idx = widgetViews.indexOf(h)
+        if (idx < 0) return
+        val shift = (h.height + dpi(12f)).toFloat()
+        h.isEnabled = false
+        h.animate().alpha(0f).scaleX(0.8f).scaleY(0.8f).setDuration(200).withEndAction {
+            h.wiggle?.cancel()
+            c.removeView(h)
+            widgetViews.remove(h)
+            items.remove(h)
+            val order = layoutOrder()
+            saveLayout(order, layoutOff().apply { add(h.id) })
+            for (i in idx until widgetViews.size) {
+                widgetViews[i].translationY = shift
+                widgetViews[i].animate().translationY(0f).setDuration(260).setInterpolator(ease).start()
+            }
+        }.start()
+        try { view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK) } catch (_: Throwable) {}
+    }
+
+    // ---- drag to reorder
+
+    private fun startDrag(h: EditHolder) {
+        val sv = scrollView ?: return
+        if (!editing || dragHolder != null) return
+        dragList = widgetViews.filterIsInstance<EditHolder>()
+        dragFrom = dragList.indexOf(h)
+        if (dragFrom < 0) return
+        dragTo = dragFrom
+        dragHolder = h
+        h.dragging = true
+        dragStartScroll = sv.scrollY
+        dragRawY = h.downRawY
+        h.parent?.requestDisallowInterceptTouchEvent(true)
+        h.translationZ = dp(10f)
+        h.getChildAt(0)?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(160)?.start()
+        h.wiggle?.cancel()
+        h.getChildAt(0)?.rotation = 0f
+        try { h.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) } catch (_: Throwable) {}
+        h.post(dragTick)
+    }
+
+    private val dragTick = object : Runnable {
+        override fun run() {
+            val h = dragHolder ?: return
+            val sv = scrollView ?: return
+            val loc = IntArray(2)
+            sv.getLocationOnScreen(loc)
+            val y = dragRawY - loc[1]
+            val step = dpi(9f)
+            if (y < topInsetPx + dpi(60f)) sv.scrollBy(0, -step)
+            else if (y > sv.height - bottomInsetPx - dpi(150f)) sv.scrollBy(0, step)
+            updateDrag()
+            h.postDelayed(this, 16L)
+        }
+    }
+
+    private fun dragMove(rawY: Float) {
+        dragRawY = rawY
+        updateDrag()
+    }
+
+    private fun updateDrag() {
+        val h = dragHolder ?: return
+        val sv = scrollView ?: return
+        h.translationY = (dragRawY - h.downRawY) + (sv.scrollY - dragStartScroll)
+        val center = h.top + h.height / 2f + h.translationY
+        var to = 0
+        for (o in dragList) if (o !== h && o.top + o.height / 2f < center) to++
+        if (to != dragTo) {
+            dragTo = to
+            val gap = dpi(12f)
+            dragList.forEachIndexed { i, o ->
+                if (o === h) return@forEachIndexed
+                val shift = when {
+                    dragFrom < dragTo && i > dragFrom && i <= dragTo -> -(h.height + gap).toFloat()
+                    dragFrom > dragTo && i >= dragTo && i < dragFrom -> (h.height + gap).toFloat()
+                    else -> 0f
+                }
+                o.animate().translationY(shift).setDuration(180).setInterpolator(ease).start()
+            }
+            try { h.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) } catch (_: Throwable) {}
+        }
+    }
+
+    private fun dropDrag() {
+        val h = dragHolder ?: return
+        h.removeCallbacks(dragTick)
+        val gap = dpi(12f)
+        var target = 0f
+        if (dragTo > dragFrom) for (i in dragFrom + 1..dragTo) target += dragList[i].height + gap
+        else if (dragTo < dragFrom) for (i in dragTo until dragFrom) target -= dragList[i].height + gap
+        h.getChildAt(0)?.animate()?.scaleX(0.95f)?.scaleY(0.95f)?.setDuration(200)?.start()
+        h.animate().translationY(target).setDuration(180).setInterpolator(ease).withEndAction { commitOrder(h) }.start()
+    }
+
+    private fun commitOrder(h: EditHolder) {
+        val c = pageCol
+        val list = dragList.toMutableList()
+        list.remove(h)
+        list.add(dragTo.coerceIn(0, list.size), h)
+        dragHolder = null
+        h.dragging = false
+        dragList = emptyList()
+        list.forEach { it.animate().cancel(); it.translationY = 0f }
+        h.translationZ = 0f
+        if (c != null) {
+            list.forEach { c.removeView(it) }
+            list.forEach { c.addView(it, lp().apply { bottomMargin = dpi(12f) }) }
+        }
+        widgetViews.forEach { items.remove(it) }
+        widgetViews.clear()
+        widgetViews.addAll(list)
+        items.addAll(minOf(1, items.size), widgetViews)
+        val off = layoutOff()
+        saveLayout(list.map { it.id } + layoutOrder().filter { it in off }, off)
+        h.getChildAt(0)?.let { card ->
+            card.rotation = 0f
+            h.wiggle = ObjectAnimator.ofFloat(card, View.ROTATION, -0.6f, 0.6f).apply {
+                duration = 130L + (Math.random() * 50).toLong()
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                start()
+            }
+        }
+    }
+
+    // ---- add (bottom sheet)
+
+    private fun showAddSheet() {
         val root = rootView ?: return
-        if (editOverlay != null || searching || waterOverlay != null) return
-        layoutDirty = false
+        if (sheetOverlay != null) return
         val ov = FrameLayout(activity).apply {
             isClickable = true
-            setOnClickListener { closeEditMode() }
+            setOnClickListener { closeAddSheet() }
         }
-        val card = LinearLayout(activity).apply {
+        val r = dp(28f)
+        val sheet = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dpi(22f), dpi(20f), dpi(22f), dpi(16f))
-            background = frost(dp(30f), true, true)
+            setPadding(dpi(22f), dpi(12f), dpi(22f), bottomInsetPx + dpi(18f))
+            background = GradientDrawable().apply {
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setColor(if (night) Color.rgb(34, 36, 46) else Color.rgb(246, 248, 252))
+            }
             isClickable = true
         }
-        card.addView(header(Glyph.EDIT, blue, "Edit widgets"))
-        val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(activity).apply {
-            isVerticalScrollBarEnabled = false
-            addView(list, ViewGroup.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-        card.addView(scroll, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(10f) })
-
-        fun miniButton(text: String, enabled: Boolean, color: Int, onClick: () -> Unit): View = TextView(activity).apply {
-            this.text = text
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-            setTextColor(color)
-            alpha = if (enabled) 1f else 0.28f
-            if (enabled) { isClickable = true; setOnClickListener { onClick() } }
-        }
-
-        fun row(w: Widget, buttons: List<View>): View {
-            val r = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            val badge = FrameLayout(activity).apply {
-                background = GradientDrawable().apply { shape = GradientDrawable.RECTANGLE; cornerRadius = dp(9f); setColor(w.color) }
-            }
-            badge.addView(Glyph(activity, w.kind, Color.WHITE), FrameLayout.LayoutParams(dpi(20f), dpi(20f), Gravity.CENTER))
-            r.addView(badge, LinearLayout.LayoutParams(dpi(32f), dpi(32f)))
-            val title = if (w.id == "recent" && recentPkgs.isEmpty()) w.title + " (shows after you open an app)" else w.title
-            r.addView(
-                label(title, 15.5f, primary),
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dpi(12f) }
-            )
-            buttons.forEach { r.addView(it, LinearLayout.LayoutParams(dpi(40f), dpi(44f))) }
-            return r
-        }
-
-        fun sectionLabel(t: String, top: Float) = label(t.uppercase(Locale.getDefault()), 12f, secondary, true).apply {
-            letterSpacing = 0.08f
-            layoutParams = lp().apply { topMargin = dpi(top); bottomMargin = dpi(2f) }
-        }
-
-        lateinit var render: () -> Unit
-        render = {
-            list.removeAllViews()
-            val order = layoutOrder()
-            val off = layoutOff()
-            val on = order.filter { it !in off }
-            list.addView(sectionLabel("On your page", 4f))
-            if (on.isEmpty()) list.addView(label("Nothing here yet. Add a widget below.", 14f, secondary), lp().apply { topMargin = dpi(8f); bottomMargin = dpi(4f) })
-            on.forEachIndexed { i, id ->
-                val w = catalog.first { it.id == id }
-                fun move(delta: Int) {
-                    val o = layoutOrder()
-                    val a = o.indexOf(id)
-                    val b = o.indexOf(on[i + delta])
-                    o[a] = on[i + delta]; o[b] = id
-                    saveLayout(o, layoutOff())
-                    render()
-                }
-                list.addView(
-                    row(w, listOf(
-                        miniButton("↑", i > 0, blue) { move(-1) },
-                        miniButton("↓", i < on.size - 1, blue) { move(1) },
-                        miniButton("−", true, Color.rgb(234, 67, 53)) { saveLayout(layoutOrder(), layoutOff().apply { add(id) }); render() }
-                    )),
-                    lp()
-                )
-            }
-            val hidden = order.filter { it in off }
-            if (hidden.isNotEmpty()) {
-                list.addView(sectionLabel("Available", 14f))
-                hidden.forEach { id ->
-                    val w = catalog.first { it.id == id }
-                    list.addView(
-                        row(w, listOf(miniButton("+", true, Color.rgb(52, 199, 89)) { saveLayout(layoutOrder(), layoutOff().apply { remove(id) }); render() })),
-                        lp()
-                    )
-                }
-            }
-        }
-        render()
-
-        card.addView(
-            label("Done", 16f, blue, true).apply {
-                gravity = Gravity.CENTER
-                isClickable = true
-                setOnClickListener { closeEditMode() }
+        sheet.addView(
+            View(activity).apply {
+                background = GradientDrawable().apply { cornerRadius = dp(2f); setColor(Color.argb(if (night) 70 else 60, 128, 132, 145)) }
             },
-            LinearLayout.LayoutParams(-1, dpi(44f)).apply { topMargin = dpi(12f) }
+            LinearLayout.LayoutParams(dpi(38f), dpi(4f)).apply { gravity = Gravity.CENTER_HORIZONTAL }
         )
-        ov.addView(
-            card,
-            FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { marginStart = dpi(24f); marginEnd = dpi(24f) }
+        sheet.addView(
+            label("Add widget", 18f, primary, true),
+            lp().apply { topMargin = dpi(14f); bottomMargin = dpi(6f) }
         )
+        val off = layoutOff()
+        val hidden = layoutOrder().filter { it in off }
+        if (hidden.isEmpty()) {
+            sheet.addView(label("All widgets are already on your page.", 15f, secondary), lp().apply { topMargin = dpi(8f); bottomMargin = dpi(8f) })
+        }
+        for (id in hidden) {
+            val w = catalog.first { it.id == id }
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                setOnClickListener { addWidgetFromSheet(id) }
+            }
+            val badge = FrameLayout(activity).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.RECTANGLE; cornerRadius = dp(10f); setColor(w.color) }
+            }
+            badge.addView(Glyph(activity, w.kind, Color.WHITE), FrameLayout.LayoutParams(dpi(22f), dpi(22f), Gravity.CENTER))
+            row.addView(badge, LinearLayout.LayoutParams(dpi(38f), dpi(38f)))
+            val col = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(label(w.title, 16f, primary))
+            if (id == "recent" && recentPkgs.isEmpty()) col.addView(label("Shows after you open an app from home", 12.5f, secondary))
+            row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dpi(14f) })
+            row.addView(
+                label("Add", 14.5f, Color.WHITE, true).apply {
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply { cornerRadius = dp(18f); setColor(blue) }
+                },
+                LinearLayout.LayoutParams(dpi(64f), dpi(36f))
+            )
+            sheet.addView(row, LinearLayout.LayoutParams(-1, dpi(60f)))
+        }
+        ov.addView(sheet, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         root.addView(ov, FrameLayout.LayoutParams(-1, -1))
-        editOverlay = ov
-        card.alpha = 0f
-        card.scaleX = 0.92f
-        card.scaleY = 0.92f
-        card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(380).setInterpolator(android.view.animation.OvershootInterpolator(1.4f)).start()
+        sheetOverlay = ov
+        sheetView = sheet
+        sheet.translationY = dp(600f)
+        sheet.animate().translationY(0f).setDuration(380).setInterpolator(ease).start()
         ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 260
-            addUpdateListener { ov.setBackgroundColor(Color.argb((it.animatedFraction * 150f).toInt(), 0, 0, 0)) }
+            addUpdateListener { ov.setBackgroundColor(Color.argb((it.animatedFraction * 120f).toInt(), 0, 0, 0)) }
             start()
         }
     }
 
-    private fun closeEditMode() {
-        val ov = editOverlay ?: return
-        editOverlay = null
+    private fun closeAddSheet() {
+        val ov = sheetOverlay ?: return
+        val sheet = sheetView
+        sheetOverlay = null
+        sheetView = null
         ov.isClickable = false
-        if (layoutDirty) {
-            layoutDirty = false
-            populate(true)
-        }
-        ov.animate().alpha(0f).setDuration(200).withEndAction { rootView?.removeView(ov) }.start()
+        if (sheet != null) sheet.animate().translationY((sheet.height + dpi(40f)).toFloat()).setDuration(240).setInterpolator(ease).start()
+        ov.animate().alpha(0f).setDuration(260).withEndAction { rootView?.removeView(ov) }.start()
+    }
+
+    private fun addWidgetFromSheet(id: String) {
+        val order = layoutOrder()
+        order.remove(id)
+        order.add(id)
+        saveLayout(order, layoutOff().apply { remove(id) })
+        closeAddSheet()
+        populate(false, id)
+        scrollView?.let { sv -> sv.postDelayed({ sv.smoothScrollTo(0, pageCol?.height ?: 0) }, 120L) }
     }
 
     // ---- search page
@@ -1513,6 +1782,13 @@ internal class PageContent(
                     c.drawCircle(10.5f, 10.5f, 5.8f, stroke)
                     c.drawLine(14.8f, 14.8f, 20f, 20f, stroke)
                 }
+                PLUS -> {
+                    c.drawLine(12f, 5f, 12f, 19f, stroke); c.drawLine(5f, 12f, 19f, 12f, stroke)
+                }
+                CHECK -> {
+                    p.reset(); p.moveTo(5f, 12.5f); p.lineTo(10f, 17.5f); p.lineTo(19f, 7f)
+                    c.drawPath(p, stroke)
+                }
                 EDIT -> {
                     p.reset()
                     p.moveTo(4.5f, 19.5f); p.lineTo(5.6f, 14.8f); p.lineTo(15.4f, 5f); p.lineTo(19f, 8.6f); p.lineTo(9.2f, 18.4f); p.close()
@@ -1540,6 +1816,8 @@ internal class PageContent(
             const val MEMORY = 13
             const val SEARCH = 14
             const val EDIT = 15
+            const val PLUS = 16
+            const val CHECK = 17
         }
     }
 
