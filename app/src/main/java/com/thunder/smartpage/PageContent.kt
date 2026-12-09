@@ -3,12 +3,16 @@ package com.thunder.smartpage
 import android.view.WindowManager
 import android.view.KeyEvent
 import android.os.Build
+import android.os.Bundle
 import android.graphics.PixelFormat
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.app.ActivityManager
 import android.app.DownloadManager
 import android.app.SearchManager
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.pm.ResolveInfo
 import android.net.Uri
@@ -107,6 +111,13 @@ internal class PageContent(
         Widget("stopwatch", "Stopwatch", "Start, pause and reset", Glyph.TIMER, Color.rgb(175, 82, 222), false)
     )
     private val widgetViews = ArrayList<View>()
+
+    // Android (system) widgets: the app is the host; each placed widget is "aw:<appWidgetId>" in the saved order
+    private val awHost: AppWidgetHost? = try {
+        AppWidgetHost(activity, AW_HOST_ID).also { it.startListening() }
+    } catch (_: Throwable) {
+        null
+    }
     private var pageCol: LinearLayout? = null
     private var editing = false
     private var addPill: FrostPill? = null
@@ -197,6 +208,7 @@ internal class PageContent(
     }
 
     fun release() {
+        try { awHost?.stopListening() } catch (_: Throwable) {}
         searching = false
         searchWindows.toList().forEach { removeSearchWindow(it) }
         try {
@@ -379,7 +391,7 @@ internal class PageContent(
     }
 
     private fun layoutOrder(): MutableList<String> {
-        val saved = (prefs.getString("widget_order", null) ?: "").split(',').filter { id -> catalog.any { it.id == id } }.distinct()
+        val saved = (prefs.getString("widget_order", null) ?: "").split(',').filter { id -> id.startsWith("aw:") || catalog.any { it.id == id } }.distinct()
         return (saved + catalog.map { it.id }.filter { it !in saved }).toMutableList()
     }
 
@@ -401,7 +413,7 @@ internal class PageContent(
         "month" -> monthCard()
         "volume" -> volumeCard()
         "stopwatch" -> stopwatchCard()
-        else -> null
+        else -> if (id.startsWith("aw:")) id.substring(3).toIntOrNull()?.let { androidWidgetCard(it) } else null
     }
 
     /** (Re)builds the widget cards under the greeting from the saved order, skipping the ones switched off. */
@@ -1098,7 +1110,13 @@ internal class PageContent(
             widgetViews.remove(h)
             items.remove(h)
             val order = layoutOrder()
-            saveLayout(order, layoutOff().apply { add(h.id) })
+            if (h.id.startsWith("aw:")) {
+                h.id.substring(3).toIntOrNull()?.let { n -> try { awHost?.deleteAppWidgetId(n) } catch (_: Throwable) {} }
+                order.remove(h.id)
+                saveLayout(order, layoutOff())
+            } else {
+                saveLayout(order, layoutOff().apply { add(h.id) })
+            }
             for (i in idx until widgetViews.size) {
                 widgetViews[i].translationY = shift
                 widgetViews[i].animate().translationY(0f).setDuration(260).setInterpolator(ease).start()
@@ -1262,6 +1280,8 @@ internal class PageContent(
         return box
     }
 
+    private class TileSpec(val title: String, val desc: String, val preview: () -> View, val onClick: () -> Unit)
+
     private fun showAddSheet() {
         val root = rootView ?: return
         if (sheetOverlay != null) return
@@ -1286,63 +1306,123 @@ internal class PageContent(
             LinearLayout.LayoutParams(dpi(36f), dpi(4f)).apply { gravity = Gravity.CENTER_HORIZONTAL }
         )
         sheet.addView(label("Add widget", 22f, primary, true), lp().apply { topMargin = dpi(16f); marginStart = dpi(4f) })
-        sheet.addView(label("Tap a widget to put it on your page", 13.5f, secondary), lp().apply { topMargin = dpi(2f); marginStart = dpi(4f); bottomMargin = dpi(14f) })
+        sheet.addView(label("Tap a widget to put it on your page", 13.5f, secondary), lp().apply { topMargin = dpi(2f); marginStart = dpi(4f); bottomMargin = dpi(12f) })
 
-        val off = layoutOff()
-        val hidden = layoutOrder().filter { it in off }
-        val grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        if (hidden.isEmpty()) {
-            grid.addView(
-                label("Every widget is already on your page.", 15f, secondary).apply { gravity = Gravity.CENTER },
-                LinearLayout.LayoutParams(-1, dpi(96f))
-            )
-        }
         val tileBg = if (night) Color.rgb(44, 47, 59) else Color.rgb(255, 255, 255)
-        for (pair in hidden.chunked(2)) {
-            val line = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-            for ((idx, id) in pair.withIndex()) {
-                val w = catalog.first { it.id == id }
-                val tile = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dpi(10f), dpi(10f), dpi(10f), dpi(12f))
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(24f)
-                        setColor(tileBg)
-                        setStroke(1, Color.argb(if (night) 26 else 40, 128, 132, 145))
-                    }
-                    isClickable = true
-                    setOnClickListener { addWidgetFromSheet(id) }
-                }
-                pressable(tile)
-                val pv = FrameLayout(activity)
-                pv.addView(widgetPreview(w), FrameLayout.LayoutParams(-1, -1))
-                pv.addView(
-                    label("+", 20f, Color.WHITE, true).apply {
-                        gravity = Gravity.CENTER
-                        includeFontPadding = false
-                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(blue) }
-                    },
-                    FrameLayout.LayoutParams(dpi(26f), dpi(26f), Gravity.TOP or Gravity.END).apply { topMargin = dpi(6f); marginEnd = dpi(6f) }
-                )
-                tile.addView(pv, LinearLayout.LayoutParams(-1, dpi(84f)))
-                tile.addView(label(w.title, 15.5f, primary, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, lp().apply { topMargin = dpi(10f); marginStart = dpi(4f) })
-                tile.addView(
-                    label(if (id == "recent" && recentPkgs.isEmpty()) "Shows after you open an app from home" else w.desc, 12.5f, secondary).apply { minLines = 2; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END },
-                    lp().apply { topMargin = dpi(2f); marginStart = dpi(4f) }
-                )
-                line.addView(tile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (idx == 0) marginEnd = dpi(6f) else marginStart = dpi(6f) })
-            }
-            if (pair.size == 1) line.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dpi(6f) })
-            grid.addView(line, lp().apply { bottomMargin = dpi(12f) })
-        }
+        val grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val sv = ScrollView(activity).apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             addView(grid, ViewGroup.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         val maxH = (activity.resources.displayMetrics.heightPixels * 0.52f).toInt()
-        val tall = if (hidden.size > 4) maxH else ViewGroup.LayoutParams.WRAP_CONTENT
-        sheet.addView(sv, LinearLayout.LayoutParams(-1, tall))
+
+        fun tile(t: TileSpec): View {
+            val tile = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dpi(10f), dpi(10f), dpi(10f), dpi(12f))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(24f)
+                    setColor(tileBg)
+                    setStroke(1, Color.argb(if (night) 26 else 40, 128, 132, 145))
+                }
+                isClickable = true
+                setOnClickListener { t.onClick() }
+            }
+            pressable(tile)
+            val pv = FrameLayout(activity)
+            pv.addView(t.preview(), FrameLayout.LayoutParams(-1, -1))
+            pv.addView(
+                label("+", 20f, Color.WHITE, true).apply {
+                    gravity = Gravity.CENTER
+                    includeFontPadding = false
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(blue) }
+                },
+                FrameLayout.LayoutParams(dpi(26f), dpi(26f), Gravity.TOP or Gravity.END).apply { topMargin = dpi(6f); marginEnd = dpi(6f) }
+            )
+            tile.addView(pv, LinearLayout.LayoutParams(-1, dpi(84f)))
+            tile.addView(label(t.title, 15.5f, primary, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, lp().apply { topMargin = dpi(10f); marginStart = dpi(4f) })
+            tile.addView(
+                label(t.desc, 12.5f, secondary).apply { minLines = 2; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END },
+                lp().apply { topMargin = dpi(2f); marginStart = dpi(4f) }
+            )
+            return tile
+        }
+
+        fun fill(tiles: List<TileSpec>, empty: String) {
+            grid.removeAllViews()
+            if (tiles.isEmpty()) {
+                grid.addView(label(empty, 15f, secondary).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, dpi(96f)))
+            }
+            for (pair in tiles.chunked(2)) {
+                val line = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                for ((idx, t) in pair.withIndex()) {
+                    line.addView(tile(t), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (idx == 0) marginEnd = dpi(6f) else marginStart = dpi(6f) })
+                }
+                if (pair.size == 1) line.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dpi(6f) })
+                grid.addView(line, lp().apply { bottomMargin = dpi(12f) })
+            }
+        }
+
+        fun pageTiles(): List<TileSpec> {
+            val off = layoutOff()
+            return layoutOrder().filter { it in off }.map { id ->
+                val w = catalog.first { it.id == id }
+                TileSpec(w.title, if (id == "recent" && recentPkgs.isEmpty()) "Shows after you open an app from home" else w.desc, { widgetPreview(w) }) { addWidgetFromSheet(id) }
+            }
+        }
+
+        fun androidTiles(): List<TileSpec> = androidProviders().map { info ->
+            val pkg = info.provider.packageName
+            val cols = ((info.minWidth / density + 30f) / 70f).toInt().coerceAtLeast(1)
+            val rows = ((info.minHeight / density + 30f) / 70f).toInt().coerceAtLeast(1)
+            val title = try { info.loadLabel(activity.packageManager) ?: appLabel(pkg) } catch (_: Throwable) { appLabel(pkg) }
+            TileSpec(title, appLabel(pkg) + "  ·  " + cols + "×" + rows, {
+                FrameLayout(activity).apply {
+                    background = GradientDrawable().apply { cornerRadius = dp(16f); setColor(Color.argb(if (night) 40 else 30, 128, 132, 145)) }
+                    val img = ImageView(activity).apply {
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        setPadding(dpi(8f), dpi(8f), dpi(8f), dpi(8f))
+                        try {
+                            setImageDrawable(info.loadPreviewImage(activity, 0) ?: info.loadIcon(activity, 0))
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    addView(img, FrameLayout.LayoutParams(-1, -1))
+                }
+            }) { addAndroidWidget(info) }
+        }
+
+        var tab = 0
+        val chips = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        val chipViews = ArrayList<TextView>()
+        fun show(t: Int) {
+            tab = t
+            chipViews.forEachIndexed { i, c ->
+                val sel = i == t
+                c.setTextColor(if (sel) Color.WHITE else primary)
+                c.background = GradientDrawable().apply { cornerRadius = dp(18f); setColor(if (sel) blue else tileBg) }
+            }
+            if (t == 0) fill(pageTiles(), "Every widget is already on your page.")
+            else fill(androidTiles(), "No Android widgets found.")
+            val pages = pageTiles().size
+            val lpv = sv.layoutParams as LinearLayout.LayoutParams
+            lpv.height = if (t == 1 || pages > 4) maxH else ViewGroup.LayoutParams.WRAP_CONTENT
+            sv.layoutParams = lpv
+            sv.scrollTo(0, 0)
+        }
+        for ((i, name) in listOf("Page widgets", "Android widgets").withIndex()) {
+            val c = label(name, 14f, primary, true).apply {
+                gravity = Gravity.CENTER
+                isClickable = true
+                setOnClickListener { if (tab != i) show(i) }
+            }
+            chipViews += c
+            chips.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dpi(36f)).apply { marginEnd = dpi(8f) }.also { c.setPadding(dpi(16f), 0, dpi(16f), 0) })
+        }
+        sheet.addView(chips, lp().apply { bottomMargin = dpi(14f) })
+        sheet.addView(sv, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        show(0)
 
         ov.addView(sheet, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         root.addView(ov, FrameLayout.LayoutParams(-1, -1))
@@ -1365,6 +1445,70 @@ internal class PageContent(
         ov.isClickable = false
         if (sheet != null) sheet.animate().translationY((sheet.height + dpi(40f)).toFloat()).setDuration(240).setInterpolator(ease).start()
         ov.animate().alpha(0f).setDuration(260).withEndAction { rootView?.removeView(ov) }.start()
+    }
+
+    // ---- Android widgets
+
+    private fun appLabel(pkg: String): String = try {
+        activity.packageManager.getApplicationLabel(activity.packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (_: Throwable) {
+        pkg
+    }
+
+    private fun androidProviders(): List<AppWidgetProviderInfo> = try {
+        AppWidgetManager.getInstance(activity).installedProviders
+            .filter { it.provider.packageName != activity.packageName && (it.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) != 0 }
+            .sortedBy { appLabel(it.provider.packageName).lowercase(Locale.getDefault()) }
+    } catch (_: Throwable) {
+        emptyList()
+    }
+
+    /** A placed Android widget as a page card: the widget's own view in a rounded glass frame. */
+    private fun androidWidgetCard(id: Int): View? {
+        val host = awHost ?: return null
+        val info = try { AppWidgetManager.getInstance(activity).getAppWidgetInfo(id) } catch (_: Throwable) { null } ?: return null
+        val hv = try { host.createView(activity, id, info) } catch (_: Throwable) { return null }
+        val wPx = activity.resources.displayMetrics.widthPixels - dpi(32f)
+        val hPx = (if (info.minHeight > 0) info.minHeight else dpi(110f)).coerceIn(dpi(72f), dpi(380f))
+        val box = FrameLayout(activity).apply {
+            background = frost(dp(28f), false)
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, outline: android.graphics.Outline) = outline.setRoundRect(0, 0, v.width, v.height, dp(28f))
+            }
+        }
+        box.addView(hv, FrameLayout.LayoutParams(-1, hPx))
+        try {
+            val wDp = (wPx / density).toInt()
+            val hDp = (hPx / density).toInt()
+            hv.updateAppWidgetSize(Bundle(), wDp, hDp, wDp, hDp)
+        } catch (_: Throwable) {
+        }
+        return box
+    }
+
+    /** Binds a new widget id to [info], puts it at the end of the page and opens its setup screen if it needs one. */
+    private fun addAndroidWidget(info: AppWidgetProviderInfo) {
+        val host = awHost ?: return
+        val id = try { host.allocateAppWidgetId() } catch (_: Throwable) { return }
+        val bound = try { AppWidgetManager.getInstance(activity).bindAppWidgetIdIfAllowed(id, info.provider) } catch (_: Throwable) { false }
+        val order = layoutOrder()
+        order.add("aw:$id")
+        saveLayout(order, layoutOff())
+        closeAddSheet()
+        if (!bound) {
+            // no BIND_APPWIDGET: the system asks the person once; the widget shows up the next time the page opens
+            launch(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider))
+            return
+        }
+        populate(false, "aw:$id")
+        scrollView?.let { sv -> sv.postDelayed({ sv.smoothScrollTo(0, pageCol?.height ?: 0) }, 120L) }
+        val needsSetup = info.configure != null && (info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL) == 0
+        if (needsSetup) {
+            launch(Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).setComponent(info.configure).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+        }
     }
 
     private fun addWidgetFromSheet(id: String) {
@@ -2135,6 +2279,7 @@ internal class PageContent(
 
     private companion object {
         const val WATER_MAX = 20
+        const val AW_HOST_ID = 0x7351
         const val READOUT_SP = 44f // every big number (day, cups, battery, clock, stopwatch)
         const val MAX_APP_RESULTS = 5
     }

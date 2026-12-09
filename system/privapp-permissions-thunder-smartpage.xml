@@ -5,5 +5,6 @@
         <permission name="android.permission.SYSTEM_ALERT_WINDOW" />
         <permission name="android.permission.INTERNAL_SYSTEM_WINDOW" />
         <permission name="android.permission.READ_WALLPAPER_INTERNAL" />
+        <permission name="android.permission.BIND_APPWIDGET" />
     </privapp-permissions>
 </permissions>

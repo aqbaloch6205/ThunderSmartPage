@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.READ_WALLPAPER_INTERNAL" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- host Android widgets on the page without asking the person for each one -->
+    <uses-permission android:name="android.permission.BIND_APPWIDGET" />
 
     <application
         android:icon="@mipmap/ic_launcher"

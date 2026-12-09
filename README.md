@@ -27,7 +27,7 @@ Then use the engine with the new `SmartPage.kt` (see the engine patch) and swipe
 /system_ext/priv-app/ThunderSmartPage/ThunderSmartPage.apk                      (sign with the platform key)
 /system_ext/etc/permissions/privapp-permissions-thunder-smartpage.xml           (system/ folder here)
 ```
-Same permissions file path/style as your other priv-apps. With the platform key SYSTEM_ALERT_WINDOW is granted automatically.
+Same permissions file path/style as your other priv-apps. BIND_APPWIDGET (listed there) lets the page host Android widgets without a per-widget prompt; without it the system asks once for each widget. With the platform key SYSTEM_ALERT_WINDOW is granted automatically.
 
 ## Logs
 `adb logcat -s ThunderSmartPage ThunderGlass`
