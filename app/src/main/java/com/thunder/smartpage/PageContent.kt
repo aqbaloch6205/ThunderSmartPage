@@ -128,11 +128,23 @@ internal class PageContent(
 
     // drag state (edit mode)
     private var dragHolder: EditHolder? = null
-    private var dragList: List<EditHolder> = emptyList()
-    private var dragFrom = 0
-    private var dragTo = 0
     private var dragStartScroll = 0
+    private var dragStartLeft = 0
+    private var dragStartTop = 0
+    private var dragRawX = 0f
     private var dragRawY = 0f
+    private var dropping = false
+    private var flowView: FlowLayout? = null
+
+    // drag from the add sheet onto the page
+    private var sdSpec: TileSpec? = null
+    private var sdSlot: Slot? = null
+    private var sdGhost: View? = null
+    private var sdGhostW = 0
+    private var sdGhostH = 0
+    private var sdX = 0f
+    private var sdY = 0f
+    private var sdArmed = false
 
     // torch
     private var torchOn = false
@@ -328,6 +340,10 @@ internal class PageContent(
 
         add(headerBlock(), 18f)
         pageCol = col
+        // the widgets live in a flow grid (4 cells wide): small widgets sit side by side, big ones take the row
+        val flow = FlowLayout().apply { clipChildren = false; clipToPadding = false }
+        flowView = flow
+        col.addView(flow, lp())
         populate(false)
 
         val scroll = ScrollView(activity).apply {
@@ -421,9 +437,10 @@ internal class PageContent(
 
     /** (Re)builds the widget cards under the greeting from the saved order, skipping the ones switched off. */
     private fun populate(animate: Boolean, highlightId: String? = null) {
-        val c = pageCol ?: return
+        val flow = flowView ?: return
         migrateLayout()
-        widgetViews.forEach { c.removeView(it); items.remove(it) }
+        widgetViews.forEach { items.remove(it) }
+        flow.clearItems()
         widgetViews.clear()
         starters.clear()
         toggles.clear()
@@ -434,10 +451,10 @@ internal class PageContent(
             val v = buildWidget(id) ?: continue
             val h = EditHolder(id)
             h.addView(v, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-            (v.tag as? Int)?.let { w -> h.anchorBadge(w) }
+            h.cols = (v.tag as? Int) ?: 4
             h.badge.bringToFront() // the badge must sit above the card or the card takes the tap
             widgetViews += h
-            c.addView(h, lp().apply { bottomMargin = dpi(12f) })
+            flow.addItem(h)
             if (editing) applyEdit(h, true, false)
         }
         items.addAll(minOf(1, items.size), widgetViews)
@@ -954,7 +971,9 @@ internal class PageContent(
     /** A widget card plus its remove badge. In edit mode it swallows touches: long-press drags it, the badge removes it. */
     private inner class EditHolder(val id: String) : FrameLayout(activity) {
         var editMode = false
+        var cols = 4
         var wiggle: ObjectAnimator? = null
+        var downRawX = 0f
         var downRawY = 0f
         private var downX = 0f
         private var downY = 0f
@@ -984,11 +1003,6 @@ internal class PageContent(
 
         private fun hitBadge(x: Float, y: Float) = x > badge.left - dp(12f) && x < badge.right + dp(12f) && y < badge.bottom + dp(12f)
 
-        /** A widget narrower than the page: the remove badge sits on its own top-right corner. */
-        fun anchorBadge(widthPx: Int) {
-            badge.layoutParams = LayoutParams(dpi(28f), dpi(28f), Gravity.TOP or Gravity.START).apply { leftMargin = (widthPx - dpi(28f)).coerceAtLeast(0) }
-        }
-
         override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
             if (!editMode) return false
             if (e.actionMasked == MotionEvent.ACTION_DOWN) toBadge = hitBadge(e.x, e.y)
@@ -999,12 +1013,12 @@ internal class PageContent(
             if (!editMode) return super.onTouchEvent(e)
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = e.x; downY = e.y; downRawY = e.rawY
+                    downX = e.x; downY = e.y; downRawX = e.rawX; downRawY = e.rawY
                     dragging = false
                     postDelayed(longPress, 260L)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (dragging) dragMove(e.rawY)
+                    if (dragging) dragMove(e.rawX, e.rawY)
                     else if (Math.abs(e.x - downX) > slop || Math.abs(e.y - downY) > slop) removeCallbacks(longPress)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -1108,15 +1122,14 @@ internal class PageContent(
     // ---- remove
 
     private fun removeWidget(h: EditHolder) {
-        val c = pageCol ?: return
-        if (dragHolder != null) return
-        val idx = widgetViews.indexOf(h)
-        if (idx < 0) return
-        val shift = (h.height + dpi(12f)).toFloat()
+        val flow = flowView ?: return
+        if (dragHolder != null || sdSpec != null) return
+        if (!widgetViews.contains(h)) return
         h.isEnabled = false
         h.animate().alpha(0f).scaleX(0.8f).scaleY(0.8f).setDuration(200).withEndAction {
             h.wiggle?.cancel()
-            c.removeView(h)
+            // the cards after it slide into the gap (and the one beside it moves over)
+            flow.reflow(null) { flow.removeItem(h) }
             widgetViews.remove(h)
             items.remove(h)
             val order = layoutOrder()
@@ -1127,26 +1140,168 @@ internal class PageContent(
             } else {
                 saveLayout(order, layoutOff().apply { add(h.id) })
             }
-            for (i in idx until widgetViews.size) {
-                widgetViews[i].translationY = shift
-                widgetViews[i].animate().translationY(0f).setDuration(260).setInterpolator(ease).start()
-            }
         }.start()
         try { view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK) } catch (_: Throwable) {}
     }
 
-    // ---- drag to reorder
+    // ---- the flow grid
+
+    /** Drop marker: shows where a widget dragged out of the sheet will land. */
+    private inner class Slot(val cols: Int, private val heightPx: Int) : View(activity) {
+        init {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(24f)
+                setColor(Color.argb(if (night) 46 else 34, 10, 132, 255))
+                setStroke(dpi(2f), Color.argb(150, 10, 132, 255), dp(8f), dp(6f))
+            }
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), heightPx)
+        }
+    }
+
+    /**
+     * Places its children left to right in a 4-cell-wide grid and starts a new row when the next one does not fit,
+     * so two half-width widgets sit side by side. The order is [order] (not the child order), so cards can be
+     * reordered while one is being dragged; [reflow] animates everything that moves.
+     */
+    private inner class FlowLayout : ViewGroup(activity) {
+        val order = ArrayList<View>()
+        private val gap = dpi(12f)
+        private val pos = HashMap<View, IntArray>()
+        private var pending: HashMap<View, FloatArray>? = null
+
+        private fun colsOf(v: View): Int = when (v) {
+            is EditHolder -> v.cols
+            is Slot -> v.cols
+            else -> 4
+        }.coerceIn(1, 4)
+
+        fun addItem(v: View, at: Int = order.size) {
+            order.add(at.coerceIn(0, order.size), v)
+            addView(v, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+
+        fun removeItem(v: View) {
+            order.remove(v)
+            pos.remove(v)
+            removeView(v)
+        }
+
+        fun clearItems() {
+            order.clear()
+            pos.clear()
+            pending = null
+            removeAllViews()
+        }
+
+        fun moveItem(v: View, at: Int) {
+            order.remove(v)
+            order.add(at.coerceIn(0, order.size), v)
+        }
+
+        /** Runs [change] (add, remove or move cards) and slides every other card from where it was to where it now is. */
+        fun reflow(skip: View?, change: () -> Unit) {
+            val before = HashMap<View, FloatArray>()
+            for (c in order) if (c !== skip && c.parent === this) before[c] = floatArrayOf(c.left + c.translationX, c.top + c.translationY)
+            change()
+            pending = before
+            requestLayout()
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val unit = (w + gap) / 4f
+            var used = 0
+            var y = 0
+            var rowH = 0
+            pos.clear()
+            for (c in order) {
+                if (c.visibility == View.GONE) continue
+                val cols = colsOf(c)
+                if (used + cols > 4) {
+                    y += rowH + gap
+                    rowH = 0
+                    used = 0
+                }
+                val cw = (cols * unit - gap).toInt()
+                c.measure(MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+                pos[c] = intArrayOf((used * unit).toInt(), y)
+                rowH = Math.max(rowH, c.measuredHeight)
+                used += cols
+            }
+            setMeasuredDimension(w, y + rowH)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            for (c in order) {
+                val p = pos[c] ?: continue
+                c.layout(p[0], p[1], p[0] + c.measuredWidth, p[1] + c.measuredHeight)
+            }
+            pending?.let { m ->
+                pending = null
+                for ((c, o) in m) {
+                    if (c.parent !== this) continue
+                    val dx = o[0] - c.left
+                    val dy = o[1] - c.top
+                    if (Math.abs(dx) < 1f && Math.abs(dy) < 1f) continue
+                    c.animate().cancel()
+                    c.translationX = dx
+                    c.translationY = dy
+                    c.animate().translationX(0f).translationY(0f).setDuration(240).setInterpolator(ease).start()
+                }
+            }
+            // the card under the finger keeps following it after the grid moved
+            dragHolder?.let { h -> if (!dropping) dragTranslate(h) }
+        }
+    }
+
+    /**
+     * Which slot (0 = first) a card dropped with its centre at ([cx], [cy]) (flow coordinates) lands in:
+     * next to the nearest other card, before it when above it or left of its middle, after it otherwise.
+     */
+    private fun slotAt(cx: Float, cy: Float, exclude: View?): Int {
+        val flow = flowView ?: return 0
+        val others = flow.order.filter { it !== exclude }
+        if (others.isEmpty()) return 0
+        var best: View? = null
+        var bestDist = Float.MAX_VALUE
+        var bestCenter = Float.MAX_VALUE
+        for (o in others) {
+            val dx = Math.max(Math.max(o.left - cx, 0f), cx - o.right)
+            val dy = Math.max(Math.max(o.top - cy, 0f), cy - o.bottom)
+            val d = Math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+            val c = Math.hypot((cx - (o.left + o.right) / 2f).toDouble(), (cy - (o.top + o.bottom) / 2f).toDouble()).toFloat()
+            if (d < bestDist - 0.5f || (Math.abs(d - bestDist) <= 0.5f && c < bestCenter)) {
+                best = o
+                bestDist = d
+                bestCenter = c
+            }
+        }
+        val o = best ?: return others.size
+        val i = others.indexOf(o)
+        val before = when {
+            cy < o.top -> true
+            cy > o.bottom -> false
+            else -> cx < (o.left + o.right) / 2f
+        }
+        return if (before) i else i + 1
+    }
+
+    // ---- drag to reorder (anywhere in the grid)
 
     private fun startDrag(h: EditHolder) {
         val sv = scrollView ?: return
-        if (!editing || dragHolder != null) return
-        dragList = widgetViews.filterIsInstance<EditHolder>()
-        dragFrom = dragList.indexOf(h)
-        if (dragFrom < 0) return
-        dragTo = dragFrom
+        if (!editing || dragHolder != null || sdSpec != null || flowView == null) return
+        if (!widgetViews.contains(h)) return
         dragHolder = h
+        dropping = false
         h.dragging = true
         dragStartScroll = sv.scrollY
+        dragStartLeft = h.left
+        dragStartTop = h.top
+        dragRawX = h.downRawX
         dragRawY = h.downRawY
         h.parent?.requestDisallowInterceptTouchEvent(true)
         h.translationZ = dp(10f)
@@ -1160,6 +1315,7 @@ internal class PageContent(
     private val dragTick = object : Runnable {
         override fun run() {
             val h = dragHolder ?: return
+            if (dropping) return
             val sv = scrollView ?: return
             val loc = IntArray(2)
             sv.getLocationOnScreen(loc)
@@ -1172,30 +1328,29 @@ internal class PageContent(
         }
     }
 
-    private fun dragMove(rawY: Float) {
+    private fun dragMove(rawX: Float, rawY: Float) {
+        dragRawX = rawX
         dragRawY = rawY
         updateDrag()
     }
 
+    /** The dragged card follows the finger (also while the page scrolls or the grid reflows under it). */
+    private fun dragTranslate(h: EditHolder) {
+        val sv = scrollView ?: return
+        h.translationX = dragStartLeft + (dragRawX - h.downRawX) - h.left
+        h.translationY = dragStartTop + (dragRawY - h.downRawY) + (sv.scrollY - dragStartScroll) - h.top
+    }
+
     private fun updateDrag() {
         val h = dragHolder ?: return
-        val sv = scrollView ?: return
-        h.translationY = (dragRawY - h.downRawY) + (sv.scrollY - dragStartScroll)
-        val center = h.top + h.height / 2f + h.translationY
-        var to = 0
-        for (o in dragList) if (o !== h && o.top + o.height / 2f < center) to++
-        if (to != dragTo) {
-            dragTo = to
-            val gap = dpi(12f)
-            dragList.forEachIndexed { i, o ->
-                if (o === h) return@forEachIndexed
-                val shift = when {
-                    dragFrom < dragTo && i > dragFrom && i <= dragTo -> -(h.height + gap).toFloat()
-                    dragFrom > dragTo && i >= dragTo && i < dragFrom -> (h.height + gap).toFloat()
-                    else -> 0f
-                }
-                o.animate().translationY(shift).setDuration(180).setInterpolator(ease).start()
-            }
+        val flow = flowView ?: return
+        if (dropping) return
+        dragTranslate(h)
+        val cx = h.left + h.translationX + h.width / 2f
+        val cy = h.top + h.translationY + h.height / 2f
+        val to = slotAt(cx, cy, h)
+        if (to != flow.order.indexOf(h)) {
+            flow.reflow(h) { flow.moveItem(h, to) }
             try { h.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) } catch (_: Throwable) {}
         }
     }
@@ -1203,28 +1358,20 @@ internal class PageContent(
     private fun dropDrag() {
         val h = dragHolder ?: return
         h.removeCallbacks(dragTick)
-        val gap = dpi(12f)
-        var target = 0f
-        if (dragTo > dragFrom) for (i in dragFrom + 1..dragTo) target += dragList[i].height + gap
-        else if (dragTo < dragFrom) for (i in dragTo until dragFrom) target -= dragList[i].height + gap
+        dropping = true
         h.getChildAt(0)?.animate()?.scaleX(0.95f)?.scaleY(0.95f)?.setDuration(200)?.start()
-        h.animate().translationY(target).setDuration(180).setInterpolator(ease).withEndAction { commitOrder(h) }.start()
+        h.animate().translationX(0f).translationY(0f).setDuration(200).setInterpolator(ease).withEndAction { commitOrder(h) }.start()
     }
 
     private fun commitOrder(h: EditHolder) {
-        val c = pageCol
-        val list = dragList.toMutableList()
-        list.remove(h)
-        list.add(dragTo.coerceIn(0, list.size), h)
+        val flow = flowView
+        val list = flow?.order?.filterIsInstance<EditHolder>() ?: widgetViews.filterIsInstance<EditHolder>()
         dragHolder = null
+        dropping = false
         h.dragging = false
-        dragList = emptyList()
-        list.forEach { it.animate().cancel(); it.translationY = 0f }
+        h.translationX = 0f
+        h.translationY = 0f
         h.translationZ = 0f
-        if (c != null) {
-            list.forEach { c.removeView(it) }
-            list.forEach { c.addView(it, lp().apply { bottomMargin = dpi(12f) }) }
-        }
         widgetViews.forEach { items.remove(it) }
         widgetViews.clear()
         widgetViews.addAll(list)
@@ -1239,6 +1386,185 @@ internal class PageContent(
                 repeatMode = ValueAnimator.REVERSE
                 start()
             }
+        }
+    }
+
+    // ---- drag from the add sheet onto the page
+
+    /** A tile of the add sheet: a tap adds the widget at the end, hold and drag puts it where you let go. */
+    private inner class DragTile(private val t: TileSpec) : LinearLayout(activity) {
+        private var lastX = 0f
+        private var lastY = 0f
+        private var downX = 0f
+        private var downY = 0f
+        private var started = false
+        private val slop = ViewConfiguration.get(activity).scaledTouchSlop
+        private val hold = Runnable {
+            if (startSheetDrag(t, lastX, lastY)) {
+                started = true
+                parent?.requestDisallowInterceptTouchEvent(true)
+                releaseTap()
+            }
+        }
+
+        /** Lets go of the tap (no squish left behind, no click on release) once the drag has taken over. */
+        private fun releaseTap() {
+            val c = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+            super.dispatchTouchEvent(c)
+            c.recycle()
+        }
+
+        override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    started = false
+                    downX = e.rawX; downY = e.rawY
+                    lastX = e.rawX; lastY = e.rawY
+                    postDelayed(hold, 280L)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    lastX = e.rawX; lastY = e.rawY
+                    if (started) {
+                        moveSheetDrag(e.rawX, e.rawY)
+                        return true
+                    }
+                    if (Math.abs(e.rawX - downX) > slop || Math.abs(e.rawY - downY) > slop) removeCallbacks(hold)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    removeCallbacks(hold)
+                    if (started) {
+                        started = false
+                        endSheetDrag(e.actionMasked == MotionEvent.ACTION_CANCEL)
+                        return true
+                    }
+                }
+            }
+            return super.dispatchTouchEvent(e)
+        }
+    }
+
+    private fun startSheetDrag(spec: TileSpec, rawX: Float, rawY: Float): Boolean {
+        val root = rootView ?: return false
+        val flow = flowView ?: return false
+        if (sdSpec != null || dragHolder != null || sheetOverlay == null) return false
+        sdSpec = spec
+        sdX = rawX
+        sdY = rawY
+        sdArmed = false
+        // the sheet slides away so the whole page is free to drop onto
+        sheetView?.let { s -> s.animate().translationY((s.height + dpi(40f)).toFloat()).setDuration(260).setInterpolator(ease).setUpdateListener { s.invalidate() }.start() }
+        sheetOverlay?.let { ov ->
+            ValueAnimator.ofFloat(120f, 0f).apply {
+                duration = 220
+                addUpdateListener { ov.setBackgroundColor(Color.argb((it.animatedValue as Float).toInt(), 0, 0, 0)) }
+                start()
+            }
+        }
+        // the widget under the finger
+        val gw = widthOf(spec.cols)
+        val gh = spec.heightPx
+        sdGhostW = gw
+        sdGhostH = gh
+        val ghost = FrameLayout(activity).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(24f)
+                setColor(if (night) Color.argb(230, 44, 48, 60) else Color.argb(240, 255, 255, 255))
+                setStroke(dpi(2f), blue)
+            }
+            clipToOutline = true
+            elevation = dp(14f)
+            addView(spec.preview(), FrameLayout.LayoutParams(-1, -1))
+        }
+        root.addView(ghost, FrameLayout.LayoutParams(gw, gh))
+        val sc = Math.min(1f, dp(240f) / gw)
+        ghost.scaleX = sc
+        ghost.scaleY = sc
+        sdGhost = ghost
+        // the gap on the page where it will land
+        val slot = Slot(spec.cols, gh)
+        sdSlot = slot
+        val loc = IntArray(2)
+        flow.getLocationOnScreen(loc)
+        val idx = slotAt(rawX - loc[0], rawY - loc[1], null)
+        flow.reflow(null) { flow.addItem(slot, idx) }
+        slot.alpha = 0f
+        slot.animate().alpha(1f).setDuration(180).start()
+        placeGhost()
+        try { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) } catch (_: Throwable) {}
+        root.post(sdTick)
+        return true
+    }
+
+    private fun placeGhost() {
+        val g = sdGhost ?: return
+        val root = rootView ?: return
+        val rl = IntArray(2)
+        root.getLocationOnScreen(rl)
+        g.translationX = sdX - rl[0] - sdGhostW / 2f
+        g.translationY = sdY - rl[1] - sdGhostH / 2f
+    }
+
+    private fun moveSheetDrag(rawX: Float, rawY: Float) {
+        if (sdSpec == null) return
+        sdX = rawX
+        sdY = rawY
+        placeGhost()
+        updateSlot()
+    }
+
+    private fun updateSlot() {
+        val flow = flowView ?: return
+        val slot = sdSlot ?: return
+        val loc = IntArray(2)
+        flow.getLocationOnScreen(loc)
+        val idx = slotAt(sdX - loc[0], sdY - loc[1], slot)
+        if (idx != flow.order.indexOf(slot)) {
+            flow.reflow(null) { flow.moveItem(slot, idx) }
+            try { view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) } catch (_: Throwable) {}
+        }
+    }
+
+    /** Page scrolls while the finger is near its top or bottom edge; the lower edge only once the finger has left the sheet's area. */
+    private val sdTick = object : Runnable {
+        override fun run() {
+            if (sdSpec == null) return
+            val sv = scrollView ?: return
+            val loc = IntArray(2)
+            sv.getLocationOnScreen(loc)
+            val y = sdY - loc[1]
+            val lowZone = sv.height - bottomInsetPx - dpi(150f)
+            if (y < lowZone) sdArmed = true
+            val step = dpi(9f)
+            if (y < topInsetPx + dpi(60f)) sv.scrollBy(0, -step)
+            else if (sdArmed && y > lowZone) sv.scrollBy(0, step)
+            updateSlot()
+            rootView?.postDelayed(this, 16L)
+        }
+    }
+
+    private fun endSheetDrag(cancel: Boolean) {
+        val spec = sdSpec ?: return
+        if (!cancel) updateSlot()
+        val flow = flowView
+        val root = rootView
+        val slot = sdSlot
+        val ghost = sdGhost
+        val ov = sheetOverlay
+        val idx = if (flow != null && slot != null) flow.order.indexOf(slot).coerceAtLeast(0) else -1
+        sdSpec = null
+        sdSlot = null
+        sdGhost = null
+        root?.removeCallbacks(sdTick)
+        ghost?.animate()?.alpha(0f)?.scaleX(0.6f)?.scaleY(0.6f)?.setDuration(160)?.withEndAction { root?.removeView(ghost) }?.start()
+        // the sheet is done either way
+        sheetOverlay = null
+        sheetView = null
+        if (ov != null) ov.post { root?.removeView(ov) }
+        if (cancel || idx < 0) {
+            if (flow != null && slot != null) flow.reflow(null) { flow.removeItem(slot) }
+        } else {
+            if (flow != null && slot != null) flow.removeItem(slot)
+            spec.onDrop(idx)
         }
     }
 
@@ -1290,7 +1616,16 @@ internal class PageContent(
         return box
     }
 
-    private class TileSpec(val title: String, val desc: String, val preview: () -> View, val onClick: () -> Unit)
+    /** [cols] x [heightPx] is the size the widget will take on the page; [onDrop] gets the slot (0 = first) it was dropped into. */
+    private class TileSpec(
+        val title: String,
+        val desc: String,
+        val preview: () -> View,
+        val cols: Int,
+        val heightPx: Int,
+        val onDrop: (Int) -> Unit,
+        val onClick: () -> Unit
+    )
 
     private fun showAddSheet() {
         val root = rootView ?: return
@@ -1315,7 +1650,7 @@ internal class PageContent(
             LinearLayout.LayoutParams(dpi(36f), dpi(4f)).apply { gravity = Gravity.CENTER_HORIZONTAL }
         )
         sheet.addView(label("Add widget", 22f, primary, true), lp().apply { topMargin = dpi(16f); marginStart = dpi(4f) })
-        sheet.addView(label("Tap a widget to put it on your page", 13.5f, secondary), lp().apply { topMargin = dpi(2f); marginStart = dpi(4f); bottomMargin = dpi(12f) })
+        sheet.addView(label("Tap to add, or hold a widget and drag it onto your page", 13.5f, secondary), lp().apply { topMargin = dpi(2f); marginStart = dpi(4f); bottomMargin = dpi(12f) })
 
         val tileBg = if (night) Color.argb(46, 255, 255, 255) else Color.argb(150, 255, 255, 255)
         val grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -1327,7 +1662,7 @@ internal class PageContent(
         val maxH = (activity.resources.displayMetrics.heightPixels * 0.52f).toInt()
 
         fun tile(t: TileSpec): View {
-            val tile = LinearLayout(activity).apply {
+            val tile = DragTile(t).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dpi(10f), dpi(10f), dpi(10f), dpi(12f))
                 background = GradientDrawable().apply {
@@ -1395,12 +1730,21 @@ internal class PageContent(
             val off = layoutOff()
             return layoutOrder().filter { it in off }.map { id ->
                 val w = catalog.first { it.id == id }
-                TileSpec(w.title, if (id == "recent" && recentPkgs.isEmpty()) "Shows after you open an app from home" else w.desc, { widgetPreview(w) }) { addWidgetFromSheet(id) }
+                TileSpec(
+                    w.title,
+                    if (id == "recent" && recentPkgs.isEmpty()) "Shows after you open an app from home" else w.desc,
+                    { widgetPreview(w) },
+                    4,
+                    dpi(112f),
+                    { at -> addWidgetFromSheet(id, at) },
+                    { addWidgetFromSheet(id) }
+                )
             }
         }
 
         fun androidTiles(list: List<AwEntry>): List<TileSpec> = list.map { e ->
-            TileSpec(e.title, e.app + "  ·  " + e.cols + "×" + e.rows, {
+            val cells = awCells(e.info)
+            TileSpec(e.title, e.app + "  ·  " + cells.first + "×" + cells.second, {
                 val img = ImageView(activity).apply {
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     setPadding(dpi(8f), dpi(8f), dpi(8f), dpi(8f))
@@ -1416,7 +1760,7 @@ internal class PageContent(
                     background = GradientDrawable().apply { cornerRadius = dp(16f); setColor(Color.argb(if (night) 40 else 30, 128, 132, 145)) }
                     addView(img, FrameLayout.LayoutParams(-1, -1))
                 }
-            }) { addAndroidWidget(e.info) }
+            }, cells.first, heightOf(cells.second), { at -> addAndroidWidget(e.info, at) }, { addAndroidWidget(e.info) })
         }
 
         var tab = 0
@@ -1593,17 +1937,28 @@ internal class PageContent(
         }
     }
 
-    /** A placed Android widget as a page card: the widget's own view in a rounded glass frame. */
+    // ---- grid sizes: the page is 4 cells wide with 12dp gaps; a widget takes its own cells
+
+    private fun pageW(): Int = (flowView?.width ?: 0).takeIf { it > 0 } ?: (activity.resources.displayMetrics.widthPixels - dpi(32f))
+    private fun unitPx(): Float = (pageW() + dpi(12f)) / 4f
+    private fun widthOf(cols: Int): Int = (cols * unitPx() - dpi(12f)).toInt()
+    private fun heightOf(rows: Int): Int = (unitPx() * 0.94f * rows).toInt().coerceAtMost(dpi(380f))
+
+    /** Cells (columns, rows) the widget takes on the page: its default size, else its minimum. */
+    private fun awCells(info: AppWidgetProviderInfo): Pair<Int, Int> {
+        val cols = (if (Build.VERSION.SDK_INT >= 31 && info.targetCellWidth > 0) info.targetCellWidth else ((info.minWidth / density + 30f) / 70f).toInt()).coerceIn(1, 4)
+        val rows = (if (Build.VERSION.SDK_INT >= 31 && info.targetCellHeight > 0) info.targetCellHeight else ((info.minHeight / density + 30f) / 70f).toInt()).coerceIn(1, 5)
+        return Pair(cols, rows)
+    }
+
+    /** A placed Android widget as a page card: the widget's own view, sized in grid cells (the card's tag is its column count). */
     private fun androidWidgetCard(id: Int): View? {
         val host = awHost ?: return null
         val info = try { AppWidgetManager.getInstance(activity).getAppWidgetInfo(id) } catch (_: Throwable) { null } ?: return null
         val hv = try { host.createView(activity, id, info) } catch (_: Throwable) { return null }
-        // same size as on the home screen: the page is 4 cells wide, the widget takes its own cells (default size, else its minimum)
-        val cellW = (activity.resources.displayMetrics.widthPixels - dpi(32f)) / 4f
-        val cols = (if (Build.VERSION.SDK_INT >= 31 && info.targetCellWidth > 0) info.targetCellWidth else ((info.minWidth / density + 30f) / 70f).toInt()).coerceIn(1, 4)
-        val rows = (if (Build.VERSION.SDK_INT >= 31 && info.targetCellHeight > 0) info.targetCellHeight else ((info.minHeight / density + 30f) / 70f).toInt()).coerceIn(1, 5)
-        val wPx = (cellW * cols).toInt()
-        val hPx = (cellW * 0.94f * rows).toInt().coerceAtMost(dpi(380f))
+        val cells = awCells(info)
+        val wPx = widthOf(cells.first)
+        val hPx = heightOf(cells.second)
         val box = WidgetBox().apply {
             // no frame behind it: the widget draws its own background, exactly as on the home screen
             clipToOutline = true
@@ -1618,21 +1973,18 @@ internal class PageContent(
             hv.updateAppWidgetSize(Bundle(), wDp, hDp, wDp, hDp)
         } catch (_: Throwable) {
         }
-        // narrower than the page: it sits at the start, like on the home screen
         return FrameLayout(activity).apply {
-            tag = wPx
-            addView(box, FrameLayout.LayoutParams(wPx, hPx, Gravity.START))
+            tag = cells.first
+            addView(box, FrameLayout.LayoutParams(-1, hPx))
         }
     }
 
     /** Binds a new widget id to [info], puts it at the end of the page and opens its setup screen if it needs one. */
-    private fun addAndroidWidget(info: AppWidgetProviderInfo) {
+    private fun addAndroidWidget(info: AppWidgetProviderInfo, at: Int = -1) {
         val host = awHost ?: return
         val id = try { host.allocateAppWidgetId() } catch (_: Throwable) { return }
         val bound = try { AppWidgetManager.getInstance(activity).bindAppWidgetIdIfAllowed(id, info.provider) } catch (_: Throwable) { false }
-        val order = layoutOrder()
-        order.add("aw:$id")
-        saveLayout(order, layoutOff())
+        placeInOrder("aw:$id", at)
         closeAddSheet()
         if (!bound) {
             // no BIND_APPWIDGET: the system asks the person once; the widget shows up the next time the page opens
@@ -1642,21 +1994,28 @@ internal class PageContent(
             return
         }
         populate(false, "aw:$id")
-        scrollView?.let { sv -> sv.postDelayed({ sv.smoothScrollTo(0, pageCol?.height ?: 0) }, 120L) }
+        if (at < 0) scrollView?.let { sv -> sv.postDelayed({ sv.smoothScrollTo(0, pageCol?.height ?: 0) }, 120L) }
         val needsSetup = info.configure != null && (info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL) == 0
         if (needsSetup) {
             launch(Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).setComponent(info.configure).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
         }
     }
 
-    private fun addWidgetFromSheet(id: String) {
-        val order = layoutOrder()
-        order.remove(id)
-        order.add(id)
-        saveLayout(order, layoutOff().apply { remove(id) })
+    private fun addWidgetFromSheet(id: String, at: Int = -1) {
+        placeInOrder(id, at)
         closeAddSheet()
         populate(false, id)
-        scrollView?.let { sv -> sv.postDelayed({ sv.smoothScrollTo(0, pageCol?.height ?: 0) }, 120L) }
+        if (at < 0) scrollView?.let { sv -> sv.postDelayed({ sv.smoothScrollTo(0, pageCol?.height ?: 0) }, 120L) }
+    }
+
+    /** Puts [id] on the page: at the end ([at] < 0) or in front of the card now in slot [at]. */
+    private fun placeInOrder(id: String, at: Int) {
+        val order = layoutOrder()
+        order.remove(id)
+        val holders = widgetViews.filterIsInstance<EditHolder>().filter { it.id != id }
+        val pos = if (at >= 0 && at < holders.size) order.indexOf(holders[at].id) else -1
+        if (pos >= 0) order.add(pos, id) else order.add(id)
+        saveLayout(order, layoutOff().apply { remove(id) })
     }
 
     // ---- search page
