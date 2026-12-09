@@ -32,10 +32,14 @@ Same permissions file path/style as your other priv-apps. BIND_APPWIDGET (listed
 ## Logs
 `adb logcat -s ThunderSmartPage ThunderGlass`
 
-## JF-17 widget (v4)
-Three scenes, switched with the dots (bottom right of the card); the speaker icon (top right) turns sound on/off.
-- **I – Intercept:** 3 Rafales; tap = afterburner + fire at the next one (J-10C PL-15 / JF-17 PL-5 alternate). After the third a new flight flies in.
-- **II – S-400 strike (cinematic):** dusk site, radar sweep, JF-17 standoff run, lock, missile, slow-mo impact, chain explosions
-  with cooking-off rockets, BDA pass, letterbox/grain/colour grade. Tap after it ends = replay.
+## JF-17 widget (v5)
+Three scenes, switched with the dots (bottom right of the card); the speaker icon (top right) turns sound on/off (default ON).
+- **I – Intercept (auto mission):** 3 Rafales. Each engagement: the target Rafale fires first (RWR warning, red pulse), the JF-17 breaks
+  and pops flares, the missile is decoyed and bursts behind it, then the JF-17 / J-10C hit the same Rafale. Starts by itself after a
+  short idle; tap = start now + afterburner. After the third kill a new flight flies in.
+- **II – S-400 strike (cinematic):** dusk site, radar sweep, the JF-17 runs the SAM gauntlet (3 interceptors, 3 flare salvos, all
+  decoyed), then lock, missile, slow-mo impact, chain explosions with cooking-off rockets, BDA pass, letterbox/grain/colour grade.
+  Tap after it ends = replay.
 - **III – Flypast:** sunset, 5-ship formation with green/white smoke trails. Tap = break and re-form.
-Sound is synthesized (no files): launch, lock tone, boom, doppler flyby, afterburner, radar ping, crackles, cinematic hit, riser, rumble, chime.
+Sound is synthesized (no files): looping engine bed, launch, lock tone, RWR chirps, flare dispenser, radio click/squelch, boom, air-burst,
+doppler flyby, afterburner, radar ping, crackles, cinematic hit, riser, rumble, chime. The engine loop stops when the widget is not visible.
