@@ -36,6 +36,7 @@ import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Environment
 import android.os.StatFs
+import android.media.AudioManager
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
@@ -91,7 +92,7 @@ internal class PageContent(
     private val toggles = ArrayList<Toggle>()
 
     // widget layout: which widgets are on the page and in what order (edit screen); rebuilt by populate()
-    private class Widget(val id: String, val title: String, val kind: Int, val color: Int)
+    private class Widget(val id: String, val title: String, val kind: Int, val color: Int, val onByDefault: Boolean = true)
 
     private val catalog = listOf(
         Widget("toggles", "Quick buttons", Glyph.SETTINGS, Color.rgb(10, 132, 255)),
@@ -99,7 +100,11 @@ internal class PageContent(
         Widget("recent", "Recent from home", Glyph.TIMER, Color.rgb(255, 149, 0)),
         Widget("water", "Water", Glyph.DROP, Color.rgb(41, 168, 224)),
         Widget("battery", "Battery", Glyph.BATTERY, Color.rgb(52, 199, 89)),
-        Widget("storage", "Storage and memory", Glyph.STORAGE, Color.rgb(142, 90, 220))
+        Widget("storage", "Storage and memory", Glyph.STORAGE, Color.rgb(142, 90, 220)),
+        Widget("clock", "Clock", Glyph.CLOCK, Color.rgb(0, 150, 160), false),
+        Widget("month", "Month calendar", Glyph.CALENDAR, Color.rgb(88, 86, 214), false),
+        Widget("volume", "Volume", Glyph.VOLUME, Color.rgb(255, 45, 85), false),
+        Widget("stopwatch", "Stopwatch", Glyph.TIMER, Color.rgb(175, 82, 222), false)
     )
     private val widgetViews = ArrayList<View>()
     private var pageCol: LinearLayout? = null
@@ -363,6 +368,16 @@ internal class PageContent(
 
     // ---- widget layout
 
+    /** Widgets added in later versions start in "Available" (not on the page) so an existing page does not change by itself. */
+    private fun migrateLayout() {
+        val known = (prefs.getString("widget_known", null) ?: "").split(',').filter { it.isNotEmpty() }.toSet()
+        val fresh = catalog.filter { it.id !in known && !it.onByDefault }.map { it.id }
+        if (known.size == catalog.size && fresh.isEmpty()) return
+        val off = layoutOff()
+        off.addAll(fresh)
+        prefs.edit().putString("widget_off", off.joinToString(",")).putString("widget_known", catalog.joinToString(",") { it.id }).apply()
+    }
+
     private fun layoutOrder(): MutableList<String> {
         val saved = (prefs.getString("widget_order", null) ?: "").split(',').filter { id -> catalog.any { it.id == id } }.distinct()
         return (saved + catalog.map { it.id }.filter { it !in saved }).toMutableList()
@@ -382,12 +397,17 @@ internal class PageContent(
         "water" -> waterCard()
         "battery" -> batteryCard()
         "storage" -> donutRow()
+        "clock" -> clockCard()
+        "month" -> monthCard()
+        "volume" -> volumeCard()
+        "stopwatch" -> stopwatchCard()
         else -> null
     }
 
     /** (Re)builds the widget cards under the greeting from the saved order, skipping the ones switched off. */
     private fun populate(animate: Boolean, highlightId: String? = null) {
         val c = pageCol ?: return
+        migrateLayout()
         widgetViews.forEach { c.removeView(it); items.remove(it) }
         widgetViews.clear()
         starters.clear()
@@ -399,6 +419,7 @@ internal class PageContent(
             val v = buildWidget(id) ?: continue
             val h = EditHolder(id)
             h.addView(v, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            h.badge.bringToFront() // the badge must sit above the card or the card takes the tap
             widgetViews += h
             c.addView(h, lp().apply { bottomMargin = dpi(12f) })
             if (editing) applyEdit(h, true, false)
@@ -713,6 +734,162 @@ internal class PageContent(
         return c
     }
 
+    // ---- extra widgets: clock, month calendar, volume, stopwatch
+
+    private fun clockCard(): View {
+        val c = card()
+        c.addView(header(Glyph.CLOCK, Color.rgb(0, 150, 160), "Clock"))
+        val t = android.widget.TextClock(activity).apply {
+            format12Hour = "h:mm a"
+            format24Hour = "HH:mm"
+            setTextColor(primary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 52f)
+            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+        }
+        c.addView(t, lp().apply { topMargin = dpi(6f) })
+        val zone = java.util.TimeZone.getDefault()
+        c.addView(label(zone.getDisplayName(zone.inDaylightTime(java.util.Date()), java.util.TimeZone.LONG, Locale.getDefault()), 13f, secondary), lp().apply { topMargin = dpi(2f) })
+        c.setOnClickListener { launch(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
+        return c
+    }
+
+    private fun monthCard(): View {
+        val c = card()
+        val now = Calendar.getInstance()
+        c.addView(header(Glyph.CALENDAR, Color.rgb(88, 86, 214), java.text.SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(now.time)))
+        val first = (now.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1) }
+        val fdw = now.firstDayOfWeek
+        val offset = (first.get(Calendar.DAY_OF_WEEK) - fdw + 7) % 7
+        val days = now.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val today = now.get(Calendar.DAY_OF_MONTH)
+        val names = java.text.DateFormatSymbols.getInstance().shortWeekdays
+        fun cell(text: String, color: Int, mark: Boolean, medium: Boolean): View = TextView(activity).apply {
+            this.text = text
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextColor(color)
+            if (medium) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
+        val head = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        for (i in 0 until 7) {
+            val d = ((fdw - 1 + i) % 7) + 1
+            head.addView(cell(names[d].take(1).uppercase(Locale.getDefault()), secondary, false, true), LinearLayout.LayoutParams(0, dpi(26f), 1f))
+        }
+        c.addView(head, lp().apply { topMargin = dpi(10f) })
+        val rows = (offset + days + 6) / 7
+        for (r in 0 until rows) {
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            for (col in 0 until 7) {
+                val day = r * 7 + col - offset + 1
+                val v: View = when {
+                    day !in 1..days -> View(activity)
+                    day == today -> FrameLayout(activity).apply {
+                        // round marker on a square so it never turns into an oval
+                        addView(
+                            cell(day.toString(), Color.WHITE, false, true).apply {
+                                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(blue) }
+                            },
+                            FrameLayout.LayoutParams(dpi(30f), dpi(30f), Gravity.CENTER)
+                        )
+                    }
+                    else -> cell(day.toString(), primary, false, false)
+                }
+                row.addView(v, LinearLayout.LayoutParams(0, dpi(34f), 1f))
+            }
+            c.addView(row, lp())
+        }
+        c.setOnClickListener { launch(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)) }
+        return c
+    }
+
+    private fun volumeCard(): View {
+        val c = card()
+        c.addView(header(Glyph.VOLUME, Color.rgb(255, 45, 85), "Volume"))
+        val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        fun slider(title: String, stream: Int) {
+            val max = try { am?.getStreamMaxVolume(stream) ?: 0 } catch (_: Throwable) { 0 }
+            if (am == null || max <= 0) return
+            c.addView(label(title, 13.5f, secondary), lp().apply { topMargin = dpi(12f) })
+            val sb = android.widget.SeekBar(activity).apply {
+                this.max = max
+                progress = try { am.getStreamVolume(stream) } catch (_: Throwable) { 0 }
+                progressTintList = android.content.res.ColorStateList.valueOf(blue)
+                thumbTintList = android.content.res.ColorStateList.valueOf(blue)
+                setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: android.widget.SeekBar, p: Int, fromUser: Boolean) {
+                        if (!fromUser) return
+                        try { am.setStreamVolume(stream, p, 0) } catch (_: Throwable) {}
+                    }
+                    override fun onStartTrackingTouch(sb: android.widget.SeekBar) {}
+                    override fun onStopTrackingTouch(sb: android.widget.SeekBar) {}
+                })
+            }
+            c.addView(sb, LinearLayout.LayoutParams(-1, dpi(32f)).apply { marginStart = -dpi(8f); marginEnd = -dpi(8f) })
+        }
+        slider("Media", AudioManager.STREAM_MUSIC)
+        slider("Ringtone", AudioManager.STREAM_RING)
+        slider("Alarm", AudioManager.STREAM_ALARM)
+        return c
+    }
+
+    private fun stopwatchCard(): View {
+        val c = card()
+        c.addView(header(Glyph.TIMER, Color.rgb(175, 82, 222), "Stopwatch"))
+        fun now() = android.os.SystemClock.elapsedRealtime()
+        // saved as (running, time already counted, moment it was last started) so it keeps going while the page is closed
+        var running = prefs.getBoolean("sw_running", false)
+        var acc = prefs.getLong("sw_acc", 0L)
+        var started = prefs.getLong("sw_start", 0L)
+        if (running && started > now()) { running = false; acc = 0L } // rebooted
+        fun elapsed() = if (running) acc + (now() - started) else acc
+        fun save() = prefs.edit().putBoolean("sw_running", running).putLong("sw_acc", acc).putLong("sw_start", started).apply()
+        val big = label("", 46f, primary).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
+        fun show() {
+            val ms = elapsed()
+            val cs = (ms / 10) % 100
+            val sec = (ms / 1000) % 60
+            val min = ms / 60000
+            big.text = String.format(Locale.US, "%02d:%02d.%02d", min, sec, cs)
+        }
+        show()
+        c.addView(big, lp().apply { topMargin = dpi(6f) })
+        val tick = object : Runnable {
+            override fun run() {
+                if (!running || !big.isAttachedToWindow) return
+                show()
+                big.postDelayed(this, 40L)
+            }
+        }
+        fun pillButton(text: String, color: Int, filled: Boolean) = label(text, 15f, if (filled) Color.WHITE else color, true).apply {
+            gravity = Gravity.CENTER
+            isClickable = true
+            background = GradientDrawable().apply {
+                cornerRadius = dp(20f)
+                if (filled) setColor(color) else { setColor(Color.TRANSPARENT); setStroke(dpi(1.5f), color) }
+            }
+        }
+        val purple = Color.rgb(175, 82, 222)
+        val toggle = pillButton(if (running) "Pause" else "Start", purple, true)
+        val reset = pillButton("Reset", purple, false)
+        toggle.setOnClickListener {
+            if (running) { acc = elapsed(); running = false }
+            else { started = now(); running = true; big.post(tick) }
+            toggle.text = if (running) "Pause" else "Start"
+            save(); show()
+        }
+        reset.setOnClickListener {
+            running = false; acc = 0L; started = 0L
+            toggle.text = "Start"
+            save(); show()
+        }
+        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(toggle, LinearLayout.LayoutParams(0, dpi(40f), 1f).apply { marginEnd = dpi(6f) })
+        row.addView(reset, LinearLayout.LayoutParams(0, dpi(40f), 1f).apply { marginStart = dpi(6f) })
+        c.addView(row, lp().apply { topMargin = dpi(12f) })
+        if (running) big.post(tick)
+        return c
+    }
+
     private fun donutRow(): View {
         val st = StatFs(Environment.getDataDirectory().path)
         val total = st.blockCountLong * st.blockSizeLong
@@ -785,10 +962,10 @@ internal class PageContent(
         private val longPress = Runnable { startDrag(this) }
 
         init {
-            addView(badge, LayoutParams(dpi(28f), dpi(28f), Gravity.TOP or Gravity.START))
+            addView(badge, LayoutParams(dpi(28f), dpi(28f), Gravity.TOP or Gravity.END))
         }
 
-        private fun hitBadge(x: Float, y: Float) = x < badge.right + dp(10f) && y < badge.bottom + dp(10f)
+        private fun hitBadge(x: Float, y: Float) = x > badge.left - dp(12f) && y < badge.bottom + dp(12f)
 
         override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
             if (!editMode) return false
@@ -1782,6 +1959,17 @@ internal class PageContent(
                     c.drawCircle(10.5f, 10.5f, 5.8f, stroke)
                     c.drawLine(14.8f, 14.8f, 20f, 20f, stroke)
                 }
+                CLOCK -> {
+                    c.drawCircle(12f, 12f, 8.5f, stroke)
+                    c.drawLine(12f, 7f, 12f, 12f, stroke); c.drawLine(12f, 12f, 15.6f, 14.2f, stroke)
+                }
+                VOLUME -> {
+                    p.reset()
+                    p.moveTo(4f, 9.5f); p.lineTo(8f, 9.5f); p.lineTo(13f, 5.5f); p.lineTo(13f, 18.5f); p.lineTo(8f, 14.5f); p.lineTo(4f, 14.5f); p.close()
+                    c.drawPath(p, stroke)
+                    r.set(9f, 8.5f, 17f, 15.5f); c.drawArc(r, -55f, 110f, false, stroke)
+                    r.set(8f, 5f, 21f, 19f); c.drawArc(r, -50f, 100f, false, stroke)
+                }
                 PLUS -> {
                     c.drawLine(12f, 5f, 12f, 19f, stroke); c.drawLine(5f, 12f, 19f, 12f, stroke)
                 }
@@ -1818,6 +2006,8 @@ internal class PageContent(
             const val EDIT = 15
             const val PLUS = 16
             const val CHECK = 17
+            const val CLOCK = 18
+            const val VOLUME = 19
         }
     }
 
