@@ -88,7 +88,7 @@ internal class OverlayController(private val service: Service) {
     /** Builds the window ahead of time and keeps it GONE, so a swipe only has to show it. */
     fun prepare() {
         main.removeCallbacks(warm)
-        if (root != null || searchContent != null) return
+        if (root != null || searchContent != null || pickerContent != null) return
         if (prepared != null && !dirty && System.currentTimeMillis() - preparedAt < 60_000L) return
         discard()
         val display = service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
@@ -139,6 +139,7 @@ internal class OverlayController(private val service: Service) {
     /** Everything away, including the hidden window. */
     fun reset() {
         closeSearch(false)
+        closePicker(false)
         close(false)
         main.removeCallbacks(warm)
         discard()
@@ -152,7 +153,7 @@ internal class OverlayController(private val service: Service) {
 
     /** The launcher's Search pill was tapped: its search opens straight over the home screen, growing out of the pill. */
     fun openSearch(cb: IBinder?, cx: Int, top: Int, w: Int, h: Int) {
-        if (root != null || searchContent != null) { pingSearchGone(cb); return } // the page has its own search
+        if (root != null || searchContent != null || pickerContent != null) { pingSearchGone(cb); return } // the page has its own search
         main.removeCallbacks(warm)
         if (prepared == null) prepare()
         val r = prepared
@@ -197,8 +198,62 @@ internal class OverlayController(private val service: Service) {
         }
     }
 
+    // ------------------------------------------------------------------ home edit bar "Widgets" -> the page's widget picker over home
+
+    private var pickerCb: IBinder? = null
+    private var pickerDeath: IBinder.DeathRecipient? = null
+    private var pickerContent: PageContent? = null
+
+    /** The launcher's edit bar asked for widgets: the same "Add widget" sheet as on the page, in its own window over the home screen. */
+    fun openPicker(cb: IBinder?) {
+        if (root != null || searchContent != null || pickerContent != null) { pingPickerGone(cb); return }
+        main.removeCallbacks(warm)
+        if (prepared == null) prepare()
+        val r = prepared
+        if (r == null) { pingPickerGone(cb); return }
+        pickerCb = cb
+        try {
+            pickerDeath = IBinder.DeathRecipient { main.post { closePicker(false) } }.also { cb?.linkToDeath(it, 0) }
+        } catch (_: Throwable) { }
+        pickerContent = r.content
+        r.content.openPickerOverHome { state -> onPickerState(state) }
+    }
+
+    fun closePicker(animated: Boolean) {
+        val c = pickerContent ?: return
+        c.closePickerOverHome(animated)
+    }
+
+    private fun onPickerState(state: Int) {
+        notifyPicker(pickerCb, state)
+        if (state == 2) {
+            val dr = pickerDeath
+            if (dr != null) try { pickerCb?.unlinkToDeath(dr, 0) } catch (_: Throwable) { }
+            pickerDeath = null
+            pickerCb = null
+            pickerContent = null
+            dirty = true // a widget may have been added: rebuild the hidden page next time
+        }
+    }
+
+    fun pingPickerGone(cb: IBinder?) = notifyPicker(cb, 2)
+
+    private fun notifyPicker(cb: IBinder?, state: Int) {
+        cb ?: return
+        val data = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(Proto.CB_DESCRIPTOR)
+            data.writeInt(state)
+            cb.transact(Proto.CB_PICKER, data, null, IBinder.FLAG_ONEWAY)
+        } catch (_: Throwable) {
+        } finally {
+            data.recycle()
+        }
+    }
+
     fun begin(cb: IBinder?) {
         closeSearch(false)
+        closePicker(false)
         if (root != null) close(false)
         callback = cb
         try {

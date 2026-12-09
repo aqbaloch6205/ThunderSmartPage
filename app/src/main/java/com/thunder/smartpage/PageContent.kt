@@ -190,6 +190,10 @@ internal class PageContent(
     // search opened over the HOME screen (from the launcher's Search pill): pill rect (centreX, top, width, height) in screen px
     private var searchExt: IntArray? = null
     private var searchState: ((Int) -> Unit)? = null
+
+    // the "Add widget" sheet shown in its own window over the home screen (home edit bar -> Widgets)
+    private var pickerHost: FrameLayout? = null
+    private var pickerState: ((Int) -> Unit)? = null
     private var revealAnim: ValueAnimator? = null
     private var revealF = 1f
     private var firstMatch: AppEntry? = null
@@ -224,6 +228,45 @@ internal class PageContent(
     /** [animated] = the field shrinks back into the pill; otherwise the window is gone at once. */
     fun closeSearchOverHome(animated: Boolean) {
         if (searching) closeSearch(if (animated) 0 else 2) else if (searchExt != null) finishOverHome()
+    }
+
+    /** Home edit bar -> Widgets: the same "Add widget" sheet, in a window of its own over the home screen. [state] gets 2 when it is gone. */
+    fun openPickerOverHome(state: (Int) -> Unit) {
+        if (pickerHost != null || sheetOverlay != null || searching) { state(2); return }
+        val host = object : FrameLayout(activity) {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                    if (event.action == KeyEvent.ACTION_UP) closeAddSheet()
+                    return true
+                }
+                return super.dispatchKeyEvent(event)
+            }
+        }
+        host.isFocusable = true
+        host.isFocusableInTouchMode = true
+        if (!addSearchWindow(host)) { state(2); return }
+        pickerHost = host
+        pickerState = state
+        GlassLog.d("smart page: widget picker opened over home")
+        showAddSheet()
+        if (sheetOverlay == null) endPicker()
+    }
+
+    /** [animated] = the sheet slides down; otherwise the window is gone at once. */
+    fun closePickerOverHome(animated: Boolean) {
+        if (pickerHost == null) return
+        if (animated && sheetOverlay != null) closeAddSheet() else endPicker()
+    }
+
+    private fun endPicker() {
+        val host = pickerHost ?: return
+        pickerHost = null
+        sheetOverlay = null
+        sheetView = null
+        removeSearchWindow(host)
+        val st = pickerState
+        pickerState = null
+        st?.invoke(2)
     }
 
     private fun finishOverHome() {
@@ -261,6 +304,7 @@ internal class PageContent(
         pool.shutdownNow()
         searching = false
         revealAnim?.cancel()
+        if (pickerHost != null) endPicker()
         searchWindows.toList().forEach { removeSearchWindow(it) }
         if (searchExt != null) finishOverHome()
         try {
@@ -601,6 +645,7 @@ internal class PageContent(
             activity.startActivity(intent)
             close()
             if (searchExt != null) closeSearch(1)
+            if (pickerHost != null) endPicker()
             true
         } catch (_: Throwable) {
             false
@@ -1818,7 +1863,7 @@ internal class PageContent(
     private fun startSheetDrag(spec: TileSpec, rawX: Float, rawY: Float): Boolean {
         val root = rootView ?: return false
         val flow = flowView ?: return false
-        if (sdSpec != null || dragHolder != null || sheetOverlay == null) return false
+        if (sdSpec != null || dragHolder != null || sheetOverlay == null || pickerHost != null) return false // no page to drop on over home
         sdSpec = spec
         sdX = rawX
         sdY = rawY
@@ -2014,7 +2059,8 @@ internal class PageContent(
     )
 
     private fun showAddSheet() {
-        val root = rootView ?: return
+        val root = pickerHost ?: rootView ?: return
+        val overHome = pickerHost != null
         if (sheetOverlay != null) return
         val ov = FrameLayout(activity).apply {
             isClickable = true
@@ -2026,8 +2072,7 @@ internal class PageContent(
             orientation = LinearLayout.VERTICAL
             setPadding(dpi(18f), dpi(10f), dpi(18f), bottomInsetPx + dpi(16f) + dpi(40f))
             isClickable = true
-            scroller = scrollView
-            content = pageCol
+            if (!overHome) { scroller = scrollView; content = pageCol } // over home there is no page behind: the window blur is the glass
         }
         sheet.addView(
             View(activity).apply {
@@ -2036,7 +2081,7 @@ internal class PageContent(
             LinearLayout.LayoutParams(dpi(36f), dpi(4f)).apply { gravity = Gravity.CENTER_HORIZONTAL }
         )
         sheet.addView(label("Add widget", 22f, primary, true), lp().apply { topMargin = dpi(16f); marginStart = dpi(4f) })
-        sheet.addView(label("Tap to add, or hold a widget and drag it onto your page", 13.5f, secondary), lp().apply { topMargin = dpi(2f); marginStart = dpi(4f); bottomMargin = dpi(12f) })
+        sheet.addView(label(if (overHome) "Tap a widget to add it" else "Tap to add, or hold a widget and drag it onto your page", 13.5f, secondary), lp().apply { topMargin = dpi(2f); marginStart = dpi(4f); bottomMargin = dpi(12f) })
 
         val tileBg = if (night) Color.argb(46, 255, 255, 255) else Color.argb(150, 255, 255, 255)
         val grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -2208,7 +2253,7 @@ internal class PageContent(
         sheetView = null
         ov.isClickable = false
         if (sheet != null) sheet.animate().translationY((sheet.height + dpi(40f)).toFloat()).setDuration(240).setInterpolator(ease).setUpdateListener { sheet.invalidate() }.start()
-        ov.animate().alpha(0f).setDuration(260).withEndAction { rootView?.removeView(ov) }.start()
+        ov.animate().alpha(0f).setDuration(260).withEndAction { if (pickerHost != null) endPicker() else rootView?.removeView(ov) }.start()
     }
 
     // ---- Android widgets

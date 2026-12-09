@@ -48,19 +48,24 @@ internal class FrostPill(context: Context, private val night: Boolean, private v
     }
 
     override fun onDraw(canvas: Canvas) {
-        val s = scroller ?: return
-        val c = content ?: return
         if (!canvas.isHardwareAccelerated || width == 0) return
-        node.setPosition(0, 0, width, height)
-        val rec = node.beginRecording()
-        try {
-            rec.drawColor(Motion.wallColor ?: if (night) Color.rgb(30, 33, 42) else Color.rgb(190, 202, 218))
-            rec.translate(s.left + c.left - x, s.top + c.top - s.scrollY - y)
-            c.draw(rec)
-        } finally {
-            node.endRecording()
+        val s = scroller
+        val c = content
+        if (s != null && c != null) {
+            node.setPosition(0, 0, width, height)
+            val rec = node.beginRecording()
+            try {
+                rec.drawColor(Motion.wallColor ?: if (night) Color.rgb(30, 33, 42) else Color.rgb(190, 202, 218))
+                rec.translate(s.left + c.left - x, s.top + c.top - s.scrollY - y)
+                c.draw(rec)
+            } finally {
+                node.endRecording()
+            }
+            canvas.drawRenderNode(node)
+        } else {
+            // no page behind (over the home screen): the window's own blur is the glass, so this only adds a firmer tint
+            canvas.drawColor(if (night) Color.argb(205, 22, 24, 32) else Color.argb(215, 244, 247, 253))
         }
-        canvas.drawRenderNode(node)
         // Same recipe as the engine's dock glass: light tint over the blur, white sheen at the top, 1dp rim fading out downward.
         canvas.drawColor(
             if (thick) { if (night) Color.argb(150, 26, 28, 38) else Color.argb(150, 248, 250, 255) }

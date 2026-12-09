@@ -67,7 +67,7 @@ class PageService : Service() {
 
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code < Proto.BEGIN || code > Proto.CLOSE_SEARCH) return super.onTransact(code, data, reply, flags)
+            if (code < Proto.BEGIN || code > Proto.CLOSE_PICKER) return super.onTransact(code, data, reply, flags)
             if (!callerAllowed()) {
                 GlassLog.e("refused caller uid ${getCallingUid()}")
                 reply?.writeNoException()
@@ -112,6 +112,14 @@ class PageService : Service() {
                 Proto.CLOSE_SEARCH -> {
                     val animated = data.readInt() != 0
                     main.post { overlay.closeSearch(animated) }
+                }
+                Proto.OPEN_PICKER -> {
+                    val cb = data.readStrongBinder()
+                    if (canShow()) main.post { overlay.openPicker(cb) } else main.post { overlay.pingPickerGone(cb) }
+                }
+                Proto.CLOSE_PICKER -> {
+                    val animated = data.readInt() != 0
+                    main.post { overlay.closePicker(animated) }
                 }
                 Proto.SHOWING -> {
                     reply?.writeNoException()
