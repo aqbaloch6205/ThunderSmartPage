@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="premium_clock_label">Premium clock</string>
+    <string name="premium_clock_desc">Fluid ColorOS 17 style clock: big two-tone time and the date</string>
+</resources>

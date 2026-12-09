@@ -108,6 +108,7 @@ internal class PageContent(
         Widget("battery", "Battery", "Level, charging and temperature", Glyph.BATTERY, Color.rgb(52, 199, 89)),
         Widget("storage", "Storage and memory", "How full your phone is", Glyph.STORAGE, Color.rgb(142, 90, 220)),
         Widget("clock", "Clock", "Large time with your time zone", Glyph.CLOCK, Color.rgb(0, 150, 160), false),
+        Widget("oemclock", "Premium clock", "ColorOS 17 style fluid clock: big two-tone time and date", Glyph.CLOCK, Color.rgb(88, 120, 255), false),
         Widget("month", "Month calendar", "This month at a glance", Glyph.CALENDAR, Color.rgb(88, 86, 214), false),
         Widget("volume", "Volume", "Media, ringtone and alarm sliders", Glyph.VOLUME, Color.rgb(255, 45, 85), false),
         Widget("stopwatch", "Stopwatch", "Start, pause and reset", Glyph.TIMER, Color.rgb(175, 82, 222), false),
@@ -464,6 +465,7 @@ internal class PageContent(
         "battery" -> batteryCard()
         "storage" -> donutRow()
         "clock" -> clockCard()
+        "oemclock" -> premiumClockCard()
         "month" -> monthCard()
         "volume" -> volumeCard()
         "stopwatch" -> stopwatchCard()
@@ -823,6 +825,41 @@ internal class PageContent(
         c.addView(t, lp().apply { topMargin = dpi(6f) })
         val zone = java.util.TimeZone.getDefault()
         c.addView(label(zone.getDisplayName(zone.inDaylightTime(java.util.Date()), java.util.TimeZone.LONG, Locale.getDefault()), 13f, secondary), lp().apply { topMargin = dpi(2f) })
+        c.setOnClickListener { launch(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
+        return c
+    }
+
+    /** ColorOS 17 style fluid clock: date line, big two-tone time (hour solid, minutes softer). No card, the page shows through. */
+    private fun premiumClockCard(): View {
+        val c = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpi(6f), dpi(4f), dpi(6f), dpi(4f))
+            isClickable = true
+            tag = 4
+        }
+        val shadow = Color.argb(if (night) 90 else 40, 0, 0, 0)
+        fun clockText(f12: String, f24: String, color: Int, sp: Float, bold: Boolean) = android.widget.TextClock(activity).apply {
+            format12Hour = f12
+            format24Hour = f24
+            setTextColor(color)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+            includeFontPadding = false
+            typeface = Typeface.create("sans-serif-medium", if (bold) Typeface.BOLD else Typeface.NORMAL)
+            letterSpacing = if (bold) -0.03f else 0.02f
+            setShadowLayer(dp(8f), 0f, dp(2f), shadow)
+        }
+        val soft = Color.argb(179, Color.red(primary), Color.green(primary), Color.blue(primary))
+        c.addView(clockText("EEE, MMM d", "EEE, MMM d", primary, 16f, false), lp())
+        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(clockText("hh", "HH", primary, 76f, true))
+        row.addView(label(":", 76f, soft).apply {
+            includeFontPadding = false
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setShadowLayer(dp(8f), 0f, dp(2f), shadow)
+            setPadding(dpi(1f), 0, dpi(1f), 0)
+        })
+        row.addView(clockText("mm", "mm", soft, 76f, true))
+        c.addView(row, lp())
         c.setOnClickListener { launch(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
         return c
     }
@@ -1935,6 +1972,14 @@ internal class PageContent(
             "battery" -> { inner.addView(light("82%", 26f)); inner.addView(bar(0.82f, w.color), LinearLayout.LayoutParams(-1, dpi(6f)).apply { topMargin = dpi(4f) }) }
             "storage" -> inner.addView(rowOf(dot(38f, Color.rgb(10, 110, 230), true), dot(38f, Color.rgb(255, 149, 0), true)))
             "clock" -> inner.addView(light("7:42", 34f))
+            "oemclock" -> {
+                inner.addView(label("Tue, Sep 17", 11f, secondary, true))
+                inner.addView(rowOf(
+                    label("09", 40f, primary, true).apply { typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); includeFontPadding = false },
+                    label(":", 40f, Color.argb(179, Color.red(primary), Color.green(primary), Color.blue(primary)), true).apply { includeFontPadding = false },
+                    label("30", 40f, Color.argb(179, Color.red(primary), Color.green(primary), Color.blue(primary)), true).apply { typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); includeFontPadding = false }
+                ))
+            }
             "month" -> {
                 for (r in 0 until 3) inner.addView(rowOf(*Array(7) { dot(6f, if (r == 1 && it == 3) blue else faint) }), lp().apply { topMargin = dpi(if (r == 0) 0f else 5f) })
             }

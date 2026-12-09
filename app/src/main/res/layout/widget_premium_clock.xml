@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ColorOS 17 "fluid clock" look: date line, then a big two-tone time (hour solid, minutes softer). No background: the wallpaper shows through. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/pc_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center_vertical|start"
+    android:orientation="vertical"
+    android:paddingStart="6dp"
+    android:paddingEnd="6dp">
+
+    <TextClock
+        android:id="@+id/pc_date"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:format12Hour="EEE, MMM d"
+        android:format24Hour="EEE, MMM d"
+        android:fontFamily="sans-serif-medium"
+        android:includeFontPadding="false"
+        android:letterSpacing="0.02"
+        android:shadowColor="#40000000"
+        android:shadowDy="2"
+        android:shadowRadius="6"
+        android:textColor="#E6FFFFFF"
+        android:textSize="16sp" />
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:baselineAligned="true"
+        android:orientation="horizontal">
+
+        <TextClock
+            android:id="@+id/pc_hour"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:format12Hour="hh"
+            android:format24Hour="HH"
+            android:fontFamily="sans-serif-medium"
+            android:includeFontPadding="false"
+            android:letterSpacing="-0.03"
+            android:shadowColor="#40000000"
+            android:shadowDy="3"
+            android:shadowRadius="10"
+            android:textColor="#FFFFFFFF"
+            android:textSize="76sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/pc_colon"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:includeFontPadding="false"
+            android:paddingStart="1dp"
+            android:paddingEnd="1dp"
+            android:shadowColor="#40000000"
+            android:shadowDy="3"
+            android:shadowRadius="10"
+            android:text=":"
+            android:textColor="#B3FFFFFF"
+            android:textSize="76sp"
+            android:textStyle="bold" />
+
+        <TextClock
+            android:id="@+id/pc_minute"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:format12Hour="mm"
+            android:format24Hour="mm"
+            android:fontFamily="sans-serif-medium"
+            android:includeFontPadding="false"
+            android:letterSpacing="-0.03"
+            android:shadowColor="#40000000"
+            android:shadowDy="3"
+            android:shadowRadius="10"
+            android:textColor="#B3FFFFFF"
+            android:textSize="76sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>
