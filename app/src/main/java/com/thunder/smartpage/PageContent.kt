@@ -108,7 +108,12 @@ internal class PageContent(
         Widget("clock", "Clock", "Large time with your time zone", Glyph.CLOCK, Color.rgb(0, 150, 160), false),
         Widget("month", "Month calendar", "This month at a glance", Glyph.CALENDAR, Color.rgb(88, 86, 214), false),
         Widget("volume", "Volume", "Media, ringtone and alarm sliders", Glyph.VOLUME, Color.rgb(255, 45, 85), false),
-        Widget("stopwatch", "Stopwatch", "Start, pause and reset", Glyph.TIMER, Color.rgb(175, 82, 222), false)
+        Widget("stopwatch", "Stopwatch", "Start, pause and reset", Glyph.TIMER, Color.rgb(175, 82, 222), false),
+        Widget("jf17", "JF-17 Thunder", "The fighter jet, flying across your page", Glyph.TIMER, Color.rgb(1, 100, 60), false),
+        Widget("network", "Network speed", "Live download and upload speed", Glyph.WIFI, Color.rgb(48, 176, 199), false),
+        Widget("worldclock", "World clock", "Karachi, London, Dubai and New York", Glyph.CLOCK, Color.rgb(255, 159, 10), false),
+        Widget("focus", "Focus timer", "15, 25 or 45 minutes of focus", Glyph.TIMER, Color.rgb(255, 69, 58), false),
+        Widget("hijri", "Islamic date", "Hijri date, adjustable by a day", Glyph.CALENDAR, Color.rgb(0, 150, 100), false)
     )
     private val widgetViews = ArrayList<View>()
 
@@ -432,6 +437,11 @@ internal class PageContent(
         "month" -> monthCard()
         "volume" -> volumeCard()
         "stopwatch" -> stopwatchCard()
+        "jf17" -> jf17Card()
+        "network" -> networkCard()
+        "worldclock" -> worldClockCard()
+        "focus" -> focusCard()
+        "hijri" -> hijriCard()
         else -> if (id.startsWith("aw:")) id.substring(3).toIntOrNull()?.let { androidWidgetCard(it) } else null
     }
 
@@ -921,6 +931,297 @@ internal class PageContent(
         row.addView(reset, LinearLayout.LayoutParams(0, dpi(44f), 1f).apply { marginStart = dpi(6f) })
         c.addView(row, lp().apply { topMargin = dpi(12f) })
         if (running) big.post(tick)
+        return c
+    }
+
+    // ---- more widgets: JF-17 Thunder, network speed, world clock, focus timer, Islamic date
+
+    private fun pillBtn(text: String, color: Int, filled: Boolean) = label(text, 15f, if (filled) Color.WHITE else color, true).apply {
+        gravity = Gravity.CENTER
+        isClickable = true
+        background = GradientDrawable().apply {
+            cornerRadius = dp(22f)
+            if (filled) setColor(color) else { setColor(Color.TRANSPARENT); setStroke(dpi(1.5f), color) }
+        }
+    }
+
+    private fun lightType(tv: TextView) = tv.apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
+
+    private fun jf17Card(): View {
+        val c = card()
+        c.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.rgb(5, 38, 31), Color.rgb(10, 66, 50), Color.rgb(9, 30, 52))).apply {
+            cornerRadius = dp(28f)
+            setStroke(1, Color.argb(60, 255, 255, 255))
+        }
+        c.addView(label("PAKISTAN AIR FORCE", 11.5f, Color.rgb(120, 220, 160), true).apply { letterSpacing = 0.12f })
+        val jet = JetView(activity)
+        c.addView(jet, LinearLayout.LayoutParams(-1, dpi(104f)).apply { topMargin = dpi(4f) })
+        c.addView(label("JF-17 Thunder", 24f, Color.WHITE, true))
+        fun chip(t: String) = label(t, 12f, Color.WHITE, true).apply {
+            setPadding(dpi(10f), dpi(5f), dpi(10f), dpi(5f))
+            background = GradientDrawable().apply { cornerRadius = dp(14f); setColor(Color.argb(40, 255, 255, 255)) }
+        }
+        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(chip("Mach 1.6"))
+        row.addView(chip("Single engine"), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dpi(8f) })
+        row.addView(chip("Pak–China"), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dpi(8f) })
+        c.addView(row, lp().apply { topMargin = dpi(10f) })
+        c.setOnClickListener {
+            jet.surge() // tap = afterburner
+            try { c.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK) } catch (_: Throwable) {}
+        }
+        return c
+    }
+
+    private fun networkCard(): View {
+        val c = card()
+        val teal = Color.rgb(48, 176, 199)
+        c.addView(header(Glyph.WIFI, teal, "Network"))
+        fun speed(bps: Float): String =
+            if (bps >= 1_000_000f) String.format(Locale.US, "%.1f MB/s", bps / 1e6f) else String.format(Locale.US, "%d KB/s", (bps / 1000f).toInt())
+        fun size(b: Long): String =
+            if (b >= 1_000_000_000L) String.format(Locale.US, "%.2f GB", b / 1e9) else String.format(Locale.US, "%d MB", b / 1_000_000L)
+        val down = lightType(label("0 KB/s", 28f, primary))
+        val up = lightType(label("0 KB/s", 28f, primary))
+        fun column(title: String, v: TextView) = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(label(title, 12.5f, secondary, true).apply { letterSpacing = 0.06f })
+            addView(v)
+        }
+        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(column("↓  DOWNLOAD", down), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(column("↑  UPLOAD", up), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        c.addView(row, lp().apply { topMargin = dpi(8f) })
+        val spark = SparkView(activity, teal)
+        c.addView(spark, LinearLayout.LayoutParams(-1, dpi(34f)).apply { topMargin = dpi(12f) })
+        val total = label("", 12.5f, secondary)
+        c.addView(total, lp().apply { topMargin = dpi(10f) })
+        var lastRx = android.net.TrafficStats.getTotalRxBytes()
+        var lastTx = android.net.TrafficStats.getTotalTxBytes()
+        var lastT = android.os.SystemClock.elapsedRealtime()
+        fun showTotal(rx: Long, tx: Long) {
+            if (rx >= 0L && tx >= 0L) total.text = "Since boot  ·  ↓ " + size(rx) + "   ↑ " + size(tx)
+        }
+        showTotal(lastRx, lastTx)
+        val tick = object : Runnable {
+            override fun run() {
+                if (!c.isAttachedToWindow) return
+                val rx = android.net.TrafficStats.getTotalRxBytes()
+                val tx = android.net.TrafficStats.getTotalTxBytes()
+                val t = android.os.SystemClock.elapsedRealtime()
+                val dt = Math.max(1L, t - lastT)
+                if (rx >= 0L && lastRx >= 0L) {
+                    val v = Math.max(0f, (rx - lastRx) * 1000f / dt)
+                    down.text = speed(v)
+                    spark.push(v)
+                }
+                if (tx >= 0L && lastTx >= 0L) up.text = speed(Math.max(0f, (tx - lastTx) * 1000f / dt))
+                lastRx = rx; lastTx = tx; lastT = t
+                showTotal(rx, tx)
+                c.postDelayed(this, 1000L)
+            }
+        }
+        c.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                lastRx = android.net.TrafficStats.getTotalRxBytes()
+                lastTx = android.net.TrafficStats.getTotalTxBytes()
+                lastT = android.os.SystemClock.elapsedRealtime()
+                c.removeCallbacks(tick)
+                c.postDelayed(tick, 1000L)
+            }
+
+            override fun onViewDetachedFromWindow(v: View) {
+                c.removeCallbacks(tick)
+            }
+        })
+        c.setOnClickListener { openSettings(Intent("android.settings.DATA_USAGE_SETTINGS"), Intent(Settings.ACTION_WIRELESS_SETTINGS)) }
+        return c
+    }
+
+    private fun worldClockCard(): View {
+        val c = card()
+        c.addView(header(Glyph.CLOCK, Color.rgb(255, 159, 10), "World clock"))
+        val now = System.currentTimeMillis()
+        val local = java.util.TimeZone.getDefault()
+        fun cell(city: String, id: String): View {
+            val tz = java.util.TimeZone.getTimeZone(id)
+            val diff = (tz.getOffset(now) - local.getOffset(now)) / 3600000f
+            val a = Math.abs(diff)
+            val rel = if (a < 0.01f) "Same as you" else (if (diff > 0) "+" else "−") + (if (a % 1f == 0f) a.toInt().toString() else String.format(Locale.US, "%.1f", a)) + "h"
+            val col = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(label(city, 13f, secondary, true))
+            col.addView(android.widget.TextClock(activity).apply {
+                timeZone = id
+                format12Hour = "h:mm a"
+                format24Hour = "HH:mm"
+                setTextColor(primary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+                typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+            })
+            col.addView(label(rel, 12f, secondary))
+            return col
+        }
+        fun rowOf(a: View, b: View) = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(a, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        c.addView(rowOf(cell("Karachi", "Asia/Karachi"), cell("London", "Europe/London")), lp().apply { topMargin = dpi(10f) })
+        c.addView(rowOf(cell("Dubai", "Asia/Dubai"), cell("New York", "America/New_York")), lp().apply { topMargin = dpi(14f) })
+        c.setOnClickListener { launch(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
+        return c
+    }
+
+    private fun focusCard(): View {
+        val c = card()
+        val red = Color.rgb(255, 69, 58)
+        c.addView(header(Glyph.TIMER, red, "Focus"))
+        fun now() = android.os.SystemClock.elapsedRealtime()
+        var lenMin = prefs.getInt("focus_len", 25)
+        var running = prefs.getBoolean("focus_running", false)
+        var endAt = prefs.getLong("focus_end", 0L)
+        var left = prefs.getLong("focus_left", lenMin * 60_000L)
+        if (running && endAt - now() > lenMin * 60_000L + 2000L) { running = false; left = lenMin * 60_000L } // rebooted
+        fun remaining(): Long = if (running) Math.max(0L, endAt - now()) else left
+        fun save() = prefs.edit().putInt("focus_len", lenMin).putBoolean("focus_running", running).putLong("focus_end", endAt).putLong("focus_left", left).apply()
+        val big = lightType(label("", READOUT_SP, primary))
+        val state = label("", 13f, secondary)
+        val bar = ThinBar(activity, red, track)
+        val toggle = pillBtn(if (running) "Pause" else "Start", red, true)
+        val reset = pillBtn("Reset", red, false)
+        fun show() {
+            val ms = remaining()
+            val total = lenMin * 60_000L
+            val s = (ms + 999L) / 1000L
+            big.text = String.format(Locale.US, "%02d:%02d", s / 60, s % 60)
+            bar.animateTo(if (total > 0L) 1f - ms.toFloat() / total else 0f, 0L)
+            state.text = when {
+                running -> "Focusing…"
+                ms == 0L -> "Time's up, nice work"
+                ms < total -> "Paused"
+                else -> "Ready"
+            }
+        }
+        val tick = object : Runnable {
+            override fun run() {
+                if (!c.isAttachedToWindow) return
+                if (running && remaining() == 0L) {
+                    running = false; left = 0L; save()
+                    toggle.text = "Start"
+                    for (i in 0 until 3) c.postDelayed({ try { c.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM) } catch (_: Throwable) {} }, i * 240L)
+                }
+                show()
+                if (running) c.postDelayed(this, 500L)
+            }
+        }
+        val topRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        topRow.addView(big)
+        topRow.addView(state, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dpi(14f) })
+        c.addView(topRow, lp().apply { topMargin = dpi(6f) })
+        c.addView(bar, LinearLayout.LayoutParams(-1, dpi(8f)).apply { topMargin = dpi(10f) })
+        val presets = listOf(15, 25, 45)
+        val chips = ArrayList<TextView>()
+        fun styleChips() {
+            chips.forEachIndexed { i, t ->
+                val sel = presets[i] == lenMin
+                t.setTextColor(if (sel) Color.WHITE else red)
+                t.background = GradientDrawable().apply {
+                    cornerRadius = dp(17f)
+                    if (sel) setColor(red) else { setColor(Color.TRANSPARENT); setStroke(dpi(1.2f), red) }
+                }
+            }
+        }
+        val chipRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((i, m) in presets.withIndex()) {
+            val t = label("$m min", 13.5f, red, true).apply {
+                gravity = Gravity.CENTER
+                isClickable = true
+                setOnClickListener {
+                    if (!running) { lenMin = m; left = m * 60_000L; save(); styleChips(); show() }
+                }
+            }
+            chips += t
+            chipRow.addView(t, LinearLayout.LayoutParams(0, dpi(34f), 1f).apply { if (i > 0) marginStart = dpi(8f) })
+        }
+        styleChips()
+        c.addView(chipRow, lp().apply { topMargin = dpi(14f) })
+        toggle.setOnClickListener {
+            if (running) { left = remaining(); running = false }
+            else {
+                if (left <= 0L) left = lenMin * 60_000L
+                endAt = now() + left
+                running = true
+                c.removeCallbacks(tick)
+                c.post(tick)
+            }
+            toggle.text = if (running) "Pause" else "Start"
+            save(); show()
+        }
+        reset.setOnClickListener {
+            running = false; left = lenMin * 60_000L
+            c.removeCallbacks(tick)
+            toggle.text = "Start"
+            save(); show()
+        }
+        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(toggle, LinearLayout.LayoutParams(0, dpi(44f), 1f).apply { marginEnd = dpi(6f) })
+        row.addView(reset, LinearLayout.LayoutParams(0, dpi(44f), 1f).apply { marginStart = dpi(6f) })
+        c.addView(row, lp().apply { topMargin = dpi(12f) })
+        show()
+        c.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                c.removeCallbacks(tick)
+                c.post(tick)
+            }
+
+            override fun onViewDetachedFromWindow(v: View) {
+                c.removeCallbacks(tick)
+            }
+        })
+        return c
+    }
+
+    private fun hijriCard(): View {
+        val c = card()
+        val green = Color.rgb(0, 150, 100)
+        c.addView(header(Glyph.CALENDAR, green, "Islamic date"))
+        val months = arrayOf(
+            "Muharram", "Safar", "Rabi' al-awwal", "Rabi' al-thani", "Jumada al-awwal", "Jumada al-thani",
+            "Rajab", "Sha'ban", "Ramadan", "Shawwal", "Dhu al-Qi'dah", "Dhu al-Hijjah"
+        )
+        // moon sighting can differ by a day from the calculated calendar: the person can nudge it (starts at -1 in Pakistan)
+        var adj = if (prefs.contains("hijri_adj")) prefs.getInt("hijri_adj", 0) else if (Locale.getDefault().country == "PK") -1 else 0
+        val big = lightType(label("", READOUT_SP, primary))
+        val month = label("", 20f, primary)
+        val sub = label("", 13.5f, secondary)
+        fun show() {
+            val cal = android.icu.util.IslamicCalendar()
+            cal.calculationType = android.icu.util.IslamicCalendar.CalculationType.ISLAMIC_UMALQURA
+            cal.timeInMillis = System.currentTimeMillis() + adj * 86_400_000L
+            big.text = cal.get(android.icu.util.Calendar.DAY_OF_MONTH).toString()
+            month.text = months[cal.get(android.icu.util.Calendar.MONTH).coerceIn(0, 11)]
+            val note = if (adj == 0) "Umm al-Qura" else "adjusted " + (if (adj > 0) "+" else "−") + Math.abs(adj) + " day"
+            sub.text = cal.get(android.icu.util.Calendar.YEAR).toString() + " AH  ·  " + note
+        }
+        show()
+        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        row.addView(big)
+        val side = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        side.addView(month)
+        side.addView(sub)
+        row.addView(side, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dpi(14f) })
+        c.addView(row, lp().apply { topMargin = dpi(8f) })
+        fun nudge(by: Int) {
+            adj = (adj + by).coerceIn(-2, 2)
+            prefs.edit().putInt("hijri_adj", adj).apply()
+            show()
+        }
+        val minus = pillBtn("−1 day", green, false).apply { setOnClickListener { nudge(-1) } }
+        val plus = pillBtn("+1 day", green, false).apply { setOnClickListener { nudge(1) } }
+        val btns = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        btns.addView(minus, LinearLayout.LayoutParams(0, dpi(38f), 1f).apply { marginEnd = dpi(6f) })
+        btns.addView(plus, LinearLayout.LayoutParams(0, dpi(38f), 1f).apply { marginStart = dpi(6f) })
+        c.addView(btns, lp().apply { topMargin = dpi(12f) })
         return c
     }
 
@@ -1611,6 +1912,11 @@ internal class PageContent(
                 inner.addView(bar(0.3f, blue), LinearLayout.LayoutParams(-1, dpi(10f)).apply { topMargin = dpi(8f) })
             }
             "stopwatch" -> inner.addView(light("00:12.4", 24f))
+            "jf17" -> inner.addView(JetView(activity), LinearLayout.LayoutParams(-1, -1))
+            "network" -> { inner.addView(light("↓ 2.4 MB/s", 20f)); inner.addView(light("↑ 310 KB/s", 14f)) }
+            "worldclock" -> inner.addView(light("5:42 PM", 24f))
+            "focus" -> inner.addView(light("25:00", 30f))
+            "hijri" -> inner.addView(light("17", 32f))
         }
         box.addView(inner, FrameLayout.LayoutParams(-1, -1))
         return box
@@ -2558,6 +2864,165 @@ internal class PageContent(
             paint.color = color
             r.set(0f, 0f, (width * shown).coerceAtLeast(h), h)
             canvas.drawRoundRect(r, h / 2, h / 2, paint)
+        }
+    }
+
+    /** Top-down JF-17 Thunder flying right: contrail, speed streaks, flickering afterburner. [surge] makes it burst forward. */
+    private class JetView(context: Context) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val jet = Path()
+        private val rect = RectF()
+        private var phase = 0f
+        private var boost = 0f
+        private var anim: ValueAnimator? = null
+        private val streakX = floatArrayOf(0.10f, 0.31f, 0.52f, 0.74f, 0.90f, 0.18f, 0.63f)
+        private val streakY = floatArrayOf(0.14f, 0.26f, 0.82f, 0.92f, 0.20f, 0.72f, 0.08f)
+
+        init {
+            // right half of the outline, nose to tail (units: 100 long, 60 wide); the left half is mirrored below
+            val top = floatArrayOf(
+                100f, 30f, 93f, 28.6f, 82f, 27.6f, 68f, 27f, 60f, 26f,
+                42f, 4f, 35f, 4f, 40f, 24f, 28f, 25.4f,
+                12f, 12f, 7f, 12f, 13f, 25f, 6f, 26.6f, 3f, 27.6f, 3f, 30f
+            )
+            jet.moveTo(top[0], top[1])
+            var i = 2
+            while (i < top.size) { jet.lineTo(top[i], top[i + 1]); i += 2 }
+            var k = top.size / 2 - 2
+            while (k >= 0) { jet.lineTo(top[2 * k], 60f - top[2 * k + 1]); k-- }
+            jet.close()
+        }
+
+        fun surge() { boost = 1f }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            anim?.cancel()
+            anim = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 1000
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = android.view.animation.LinearInterpolator()
+                addUpdateListener {
+                    phase += 0.0035f + boost * 0.02f
+                    boost = Math.max(0f, boost - 0.014f)
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            anim?.cancel()
+            anim = null
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val d = resources.displayMetrics.density
+            paint.shader = null
+            // speed streaks slide past the other way
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeWidth = 1.5f * d
+            for (i in streakX.indices) {
+                val speed = 0.6f + (i % 3) * 0.25f
+                val p = ((streakX[i] - phase * speed) % 1f + 1f) % 1f
+                val len = w * (0.08f + 0.05f * (i % 3))
+                paint.color = Color.argb(60 + 25 * (i % 3), 255, 255, 255)
+                c.drawLine(p * w, streakY[i] * h, p * w + len, streakY[i] * h, paint)
+            }
+            val len = Math.min(w * 0.5f, h * 1.75f)
+            val sc = len / 100f
+            val cx = w * 0.64f
+            val wave = phase * 2.0 * Math.PI * 1.3
+            val cy = h * 0.5f + Math.sin(wave).toFloat() * h * 0.035f
+            val bank = Math.sin(wave + 1.0).toFloat() * 2.5f
+            // contrail
+            val tailX = cx - len / 2f
+            paint.style = Paint.Style.FILL
+            paint.shader = android.graphics.LinearGradient(tailX, 0f, 0f, 0f, Color.argb(150, 255, 255, 255), Color.argb(0, 255, 255, 255), android.graphics.Shader.TileMode.CLAMP)
+            rect.set(0f, cy - 3.5f * d, tailX, cy + 3.5f * d)
+            c.drawRoundRect(rect, 3.5f * d, 3.5f * d, paint)
+            paint.shader = null
+
+            c.save()
+            c.translate(cx, cy)
+            c.rotate(bank)
+            c.scale(sc, sc)
+            c.translate(-50f, -30f)
+            // afterburner
+            val flick = 0.75f + 0.25f * Math.sin(phase * 700.0).toFloat()
+            val fl = (12f + 16f * boost) * flick
+            paint.style = Paint.Style.FILL
+            paint.shader = android.graphics.LinearGradient(3f, 0f, 3f - fl, 0f, Color.rgb(255, 205, 90), Color.argb(0, 255, 90, 0), android.graphics.Shader.TileMode.CLAMP)
+            rect.set(3f - fl, 28.2f, 3.5f, 31.8f)
+            c.drawOval(rect, paint)
+            paint.shader = null
+            paint.color = Color.argb(235, 150, 205, 255)
+            rect.set(3f - fl * 0.5f, 29.1f, 3.5f, 30.9f)
+            c.drawOval(rect, paint)
+            // body
+            paint.shader = android.graphics.LinearGradient(0f, 0f, 0f, 60f, Color.rgb(228, 234, 240), Color.rgb(112, 126, 144), android.graphics.Shader.TileMode.CLAMP)
+            c.drawPath(jet, paint)
+            paint.shader = null
+            paint.style = Paint.Style.STROKE
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.strokeWidth = 0.7f
+            paint.color = Color.argb(120, 20, 30, 40)
+            c.drawPath(jet, paint)
+            paint.strokeWidth = 0.5f
+            paint.color = Color.argb(70, 20, 30, 40)
+            c.drawLine(10f, 30f, 66f, 30f, paint)
+            // canopy
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(28, 58, 92)
+            rect.set(69f, 27.4f, 83f, 32.6f)
+            c.drawOval(rect, paint)
+            paint.color = Color.argb(150, 160, 205, 245)
+            rect.set(73f, 28f, 80f, 29.6f)
+            c.drawOval(rect, paint)
+            // green roundels on the wings
+            for (y in floatArrayOf(14.5f, 45.5f)) {
+                paint.color = Color.rgb(27, 138, 75)
+                c.drawCircle(47f, y, 2.5f, paint)
+                paint.color = Color.WHITE
+                c.drawCircle(47f, y, 1.1f, paint)
+            }
+            c.restore()
+        }
+    }
+
+    /** Little bar history (newest on the right) for the network widget. */
+    private class SparkView(context: Context, private val color: Int) : View(context) {
+        private val vals = FloatArray(30)
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val r = RectF()
+
+        fun push(v: Float) {
+            System.arraycopy(vals, 1, vals, 0, vals.size - 1)
+            vals[vals.size - 1] = v
+            invalidate()
+        }
+
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val n = vals.size
+            val slot = w / n
+            val bw = slot * 0.62f
+            var max = 100_000f
+            for (v in vals) if (v > max) max = v
+            for (i in 0 until n) {
+                val bh = Math.max(bw, vals[i] / max * h)
+                val a = 70 + 185 * i / (n - 1)
+                paint.color = (color and 0x00FFFFFF) or (a shl 24)
+                val x = i * slot + (slot - bw) / 2f
+                r.set(x, h - bh, x + bw, h)
+                c.drawRoundRect(r, bw / 2f, bw / 2f, paint)
+            }
         }
     }
 
