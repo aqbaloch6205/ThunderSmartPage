@@ -92,19 +92,19 @@ internal class PageContent(
     private val toggles = ArrayList<Toggle>()
 
     // widget layout: which widgets are on the page and in what order (edit screen); rebuilt by populate()
-    private class Widget(val id: String, val title: String, val kind: Int, val color: Int, val onByDefault: Boolean = true)
+    private class Widget(val id: String, val title: String, val desc: String, val kind: Int, val color: Int, val onByDefault: Boolean = true)
 
     private val catalog = listOf(
-        Widget("toggles", "Quick buttons", Glyph.SETTINGS, Color.rgb(10, 132, 255)),
-        Widget("today", "Today", Glyph.CALENDAR, Color.rgb(234, 67, 53)),
-        Widget("recent", "Recent from home", Glyph.TIMER, Color.rgb(255, 149, 0)),
-        Widget("water", "Water", Glyph.DROP, Color.rgb(41, 168, 224)),
-        Widget("battery", "Battery", Glyph.BATTERY, Color.rgb(52, 199, 89)),
-        Widget("storage", "Storage and memory", Glyph.STORAGE, Color.rgb(142, 90, 220)),
-        Widget("clock", "Clock", Glyph.CLOCK, Color.rgb(0, 150, 160), false),
-        Widget("month", "Month calendar", Glyph.CALENDAR, Color.rgb(88, 86, 214), false),
-        Widget("volume", "Volume", Glyph.VOLUME, Color.rgb(255, 45, 85), false),
-        Widget("stopwatch", "Stopwatch", Glyph.TIMER, Color.rgb(175, 82, 222), false)
+        Widget("toggles", "Quick buttons", "Torch, internet, Bluetooth and your apps", Glyph.SETTINGS, Color.rgb(10, 132, 255)),
+        Widget("today", "Today", "Date and how far the year is", Glyph.CALENDAR, Color.rgb(234, 67, 53)),
+        Widget("recent", "Recent from home", "Apps you opened last", Glyph.TIMER, Color.rgb(255, 149, 0)),
+        Widget("water", "Water", "Count cups against a daily goal", Glyph.DROP, Color.rgb(41, 168, 224)),
+        Widget("battery", "Battery", "Level, charging and temperature", Glyph.BATTERY, Color.rgb(52, 199, 89)),
+        Widget("storage", "Storage and memory", "How full your phone is", Glyph.STORAGE, Color.rgb(142, 90, 220)),
+        Widget("clock", "Clock", "Large time with your time zone", Glyph.CLOCK, Color.rgb(0, 150, 160), false),
+        Widget("month", "Month calendar", "This month at a glance", Glyph.CALENDAR, Color.rgb(88, 86, 214), false),
+        Widget("volume", "Volume", "Media, ringtone and alarm sliders", Glyph.VOLUME, Color.rgb(255, 45, 85), false),
+        Widget("stopwatch", "Stopwatch", "Start, pause and reset", Glyph.TIMER, Color.rgb(175, 82, 222), false)
     )
     private val widgetViews = ArrayList<View>()
     private var pageCol: LinearLayout? = null
@@ -599,7 +599,7 @@ internal class PageContent(
         val pct = day * 100 / total
         c.addView(header(Glyph.CALENDAR, Color.rgb(234, 67, 53), "Today"))
         val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        row.addView(label(cal.get(Calendar.DAY_OF_MONTH).toString(), 52f, primary).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) })
+        row.addView(label(cal.get(Calendar.DAY_OF_MONTH).toString(), READOUT_SP, primary).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) })
         val side = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         side.addView(label(java.text.SimpleDateFormat("EEEE", Locale.getDefault()).format(cal.time), 20f, primary))
         side.addView(label(
@@ -610,7 +610,7 @@ internal class PageContent(
         c.addView(row, lp().apply { topMargin = dpi(8f) })
         val bar = ThinBar(activity, Color.rgb(255, 69, 58), track)
         starters += { d -> bar.animateTo(day / total.toFloat(), d) }
-        c.addView(bar, LinearLayout.LayoutParams(-1, dpi(10f)).apply { topMargin = dpi(14f) })
+        c.addView(bar, LinearLayout.LayoutParams(-1, dpi(10f)).apply { topMargin = dpi(12f) })
         c.addView(label("Day $day of $total  ·  ${total - day} days left  ·  $pct% of the year", 12.5f, secondary), lp().apply { topMargin = dpi(10f) })
         c.setOnClickListener { openSettings(Intent(Settings.ACTION_DATE_SETTINGS)) }
         return c
@@ -651,11 +651,11 @@ internal class PageContent(
         c.addView(header(Glyph.DROP, Color.rgb(41, 168, 224), "Water"))
 
         val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val big = label("$cups / ${goal()}", 40f, primary).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
+        val big = label("$cups / ${goal()}", READOUT_SP, primary).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
         waterText = big
         row.addView(big, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(roundButton("−", false) { addCups(-1) }, LinearLayout.LayoutParams(dpi(46f), dpi(46f)))
-        row.addView(roundButton("+", true) { addCups(1) }, LinearLayout.LayoutParams(dpi(46f), dpi(46f)).apply { marginStart = dpi(10f) })
+        row.addView(roundButton("−", false) { addCups(-1) }, LinearLayout.LayoutParams(dpi(44f), dpi(44f)))
+        row.addView(roundButton("+", true) { addCups(1) }, LinearLayout.LayoutParams(dpi(44f), dpi(44f)).apply { marginStart = dpi(10f) })
         c.addView(row, lp().apply { topMargin = dpi(6f) })
 
         val sub = label(waterLine(), 13.5f, secondary)
@@ -723,8 +723,8 @@ internal class PageContent(
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
         val temp = (i?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
         c.addView(header(Glyph.BATTERY, Color.rgb(52, 199, 89), "Battery"))
-        val big = label(if (pct >= 0) "$pct%" else "-", 44f, primary).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
-        c.addView(big, lp().apply { topMargin = dpi(6f); bottomMargin = dpi(8f) })
+        val big = label(if (pct >= 0) "$pct%" else "-", READOUT_SP, primary).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
+        c.addView(big, lp().apply { topMargin = dpi(6f); bottomMargin = dpi(12f) })
         if (pct >= 0) starters += { d -> countUp(big, pct, d) { "$it%" } }
         val bar = ThinBar(activity, if (pct in 0..15 && !charging) Color.rgb(255, 69, 58) else Color.rgb(52, 199, 89), track)
         starters += { d -> bar.animateTo(if (pct >= 0) pct / 100f else 0f, d) }
@@ -743,7 +743,7 @@ internal class PageContent(
             format12Hour = "h:mm a"
             format24Hour = "HH:mm"
             setTextColor(primary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 52f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, READOUT_SP)
             typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
         }
         c.addView(t, lp().apply { topMargin = dpi(6f) })
@@ -806,25 +806,26 @@ internal class PageContent(
         val c = card()
         c.addView(header(Glyph.VOLUME, Color.rgb(255, 45, 85), "Volume"))
         val am = activity.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        var first = true
         fun slider(title: String, stream: Int) {
             val max = try { am?.getStreamMaxVolume(stream) ?: 0 } catch (_: Throwable) { 0 }
             if (am == null || max <= 0) return
-            c.addView(label(title, 13.5f, secondary), lp().apply { topMargin = dpi(12f) })
-            val sb = android.widget.SeekBar(activity).apply {
+            val cur = try { am.getStreamVolume(stream) } catch (_: Throwable) { 0 }
+            val pct = label("${cur * 100 / max}%", 13.5f, secondary)
+            val head = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            head.addView(label(title, 14.5f, primary), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            head.addView(pct)
+            c.addView(head, lp().apply { topMargin = dpi(if (first) 12f else 14f) })
+            first = false
+            val sl = GlassSlider(activity, blue, track, Color.argb(235, 255, 255, 255)).apply {
                 this.max = max
-                progress = try { am.getStreamVolume(stream) } catch (_: Throwable) { 0 }
-                progressTintList = android.content.res.ColorStateList.valueOf(blue)
-                thumbTintList = android.content.res.ColorStateList.valueOf(blue)
-                setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(sb: android.widget.SeekBar, p: Int, fromUser: Boolean) {
-                        if (!fromUser) return
-                        try { am.setStreamVolume(stream, p, 0) } catch (_: Throwable) {}
-                    }
-                    override fun onStartTrackingTouch(sb: android.widget.SeekBar) {}
-                    override fun onStopTrackingTouch(sb: android.widget.SeekBar) {}
-                })
+                progress = cur
+                onChange = { p ->
+                    try { am.setStreamVolume(stream, p, 0) } catch (_: Throwable) {}
+                    pct.text = "${p * 100 / max}%"
+                }
             }
-            c.addView(sb, LinearLayout.LayoutParams(-1, dpi(32f)).apply { marginStart = -dpi(8f); marginEnd = -dpi(8f) })
+            c.addView(sl, LinearLayout.LayoutParams(-1, dpi(36f)).apply { topMargin = dpi(8f) })
         }
         slider("Media", AudioManager.STREAM_MUSIC)
         slider("Ringtone", AudioManager.STREAM_RING)
@@ -843,7 +844,7 @@ internal class PageContent(
         if (running && started > now()) { running = false; acc = 0L } // rebooted
         fun elapsed() = if (running) acc + (now() - started) else acc
         fun save() = prefs.edit().putBoolean("sw_running", running).putLong("sw_acc", acc).putLong("sw_start", started).apply()
-        val big = label("", 46f, primary).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
+        val big = label("", READOUT_SP, primary).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
         fun show() {
             val ms = elapsed()
             val cs = (ms / 10) % 100
@@ -864,7 +865,7 @@ internal class PageContent(
             gravity = Gravity.CENTER
             isClickable = true
             background = GradientDrawable().apply {
-                cornerRadius = dp(20f)
+                cornerRadius = dp(22f)
                 if (filled) setColor(color) else { setColor(Color.TRANSPARENT); setStroke(dpi(1.5f), color) }
             }
         }
@@ -883,8 +884,8 @@ internal class PageContent(
             save(); show()
         }
         val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(toggle, LinearLayout.LayoutParams(0, dpi(40f), 1f).apply { marginEnd = dpi(6f) })
-        row.addView(reset, LinearLayout.LayoutParams(0, dpi(40f), 1f).apply { marginStart = dpi(6f) })
+        row.addView(toggle, LinearLayout.LayoutParams(0, dpi(44f), 1f).apply { marginEnd = dpi(6f) })
+        row.addView(reset, LinearLayout.LayoutParams(0, dpi(44f), 1f).apply { marginStart = dpi(6f) })
         c.addView(row, lp().apply { topMargin = dpi(12f) })
         if (running) big.post(tick)
         return c
@@ -1215,6 +1216,52 @@ internal class PageContent(
 
     // ---- add (bottom sheet)
 
+    /** Small drawn preview of a widget for the picker, so people see what they are adding. */
+    private fun widgetPreview(w: Widget): View {
+        val box = FrameLayout(activity).apply {
+            background = GradientDrawable().apply { cornerRadius = dp(16f); setColor(Color.argb(if (night) 46 else 34, Color.red(w.color), Color.green(w.color), Color.blue(w.color))) }
+        }
+        val inner = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(14f), 0, dpi(14f), 0) }
+        fun light(text: String, sp: Float) = label(text, sp, primary).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
+        fun bar(frac: Float, color: Int): View {
+            val r = LinearLayout(activity).apply { background = GradientDrawable().apply { cornerRadius = dp(3f); setColor(track) } }
+            r.addView(View(activity).apply { background = GradientDrawable().apply { cornerRadius = dp(3f); setColor(color) } }, LinearLayout.LayoutParams(0, -1, frac))
+            r.addView(View(activity), LinearLayout.LayoutParams(0, -1, 1f - frac))
+            return r
+        }
+        fun dot(size: Float, color: Int, ring: Boolean = false, round: Boolean = true) = View(activity).apply {
+            background = GradientDrawable().apply {
+                if (round) shape = GradientDrawable.OVAL else cornerRadius = dp(5f)
+                if (ring) { setColor(Color.TRANSPARENT); setStroke(dpi(4f), color) } else setColor(color)
+            }
+            layoutParams = LinearLayout.LayoutParams(dpi(size), dpi(size)).apply { marginEnd = dpi(6f) }
+        }
+        val faint = Color.argb(if (night) 70 else 60, 128, 132, 145)
+        fun rowOf(vararg v: View) = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; v.forEach { addView(it) } }
+        when (w.id) {
+            "toggles" -> {
+                inner.addView(rowOf(dot(18f, blue), dot(18f, faint), dot(18f, faint), dot(18f, faint)))
+                inner.addView(rowOf(dot(18f, faint), dot(18f, faint), dot(18f, faint), dot(18f, faint)), lp().apply { topMargin = dpi(6f) })
+            }
+            "today" -> { inner.addView(light("9", 34f)); inner.addView(bar(0.95f, Color.rgb(255, 69, 58)), LinearLayout.LayoutParams(-1, dpi(6f))) }
+            "recent" -> inner.addView(rowOf(dot(26f, Color.rgb(255, 149, 0), false, false), dot(26f, faint, false, false), dot(26f, faint, false, false), dot(26f, faint, false, false)))
+            "water" -> { inner.addView(light("3 / 8", 26f)); inner.addView(bar(0.4f, w.color), LinearLayout.LayoutParams(-1, dpi(6f)).apply { topMargin = dpi(4f) }) }
+            "battery" -> { inner.addView(light("82%", 26f)); inner.addView(bar(0.82f, w.color), LinearLayout.LayoutParams(-1, dpi(6f)).apply { topMargin = dpi(4f) }) }
+            "storage" -> inner.addView(rowOf(dot(38f, Color.rgb(10, 110, 230), true), dot(38f, Color.rgb(255, 149, 0), true)))
+            "clock" -> inner.addView(light("7:42", 34f))
+            "month" -> {
+                for (r in 0 until 3) inner.addView(rowOf(*Array(7) { dot(6f, if (r == 1 && it == 3) blue else faint) }), lp().apply { topMargin = dpi(if (r == 0) 0f else 5f) })
+            }
+            "volume" -> {
+                inner.addView(bar(0.7f, blue), LinearLayout.LayoutParams(-1, dpi(10f)))
+                inner.addView(bar(0.3f, blue), LinearLayout.LayoutParams(-1, dpi(10f)).apply { topMargin = dpi(8f) })
+            }
+            "stopwatch" -> inner.addView(light("00:12.4", 24f))
+        }
+        box.addView(inner, FrameLayout.LayoutParams(-1, -1))
+        return box
+    }
+
     private fun showAddSheet() {
         val root = rootView ?: return
         if (sheetOverlay != null) return
@@ -1222,62 +1269,86 @@ internal class PageContent(
             isClickable = true
             setOnClickListener { closeAddSheet() }
         }
-        val r = dp(28f)
+        val r = dp(32f)
         val sheet = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dpi(22f), dpi(12f), dpi(22f), bottomInsetPx + dpi(18f))
+            setPadding(dpi(18f), dpi(10f), dpi(18f), bottomInsetPx + dpi(16f))
             background = GradientDrawable().apply {
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-                setColor(if (night) Color.rgb(34, 36, 46) else Color.rgb(246, 248, 252))
+                setColor(if (night) Color.rgb(30, 32, 41) else Color.rgb(244, 246, 251))
             }
             isClickable = true
         }
         sheet.addView(
             View(activity).apply {
-                background = GradientDrawable().apply { cornerRadius = dp(2f); setColor(Color.argb(if (night) 70 else 60, 128, 132, 145)) }
+                background = GradientDrawable().apply { cornerRadius = dp(2f); setColor(Color.argb(if (night) 80 else 70, 128, 132, 145)) }
             },
-            LinearLayout.LayoutParams(dpi(38f), dpi(4f)).apply { gravity = Gravity.CENTER_HORIZONTAL }
+            LinearLayout.LayoutParams(dpi(36f), dpi(4f)).apply { gravity = Gravity.CENTER_HORIZONTAL }
         )
-        sheet.addView(
-            label("Add widget", 18f, primary, true),
-            lp().apply { topMargin = dpi(14f); bottomMargin = dpi(6f) }
-        )
+        sheet.addView(label("Add widget", 22f, primary, true), lp().apply { topMargin = dpi(16f); marginStart = dpi(4f) })
+        sheet.addView(label("Tap a widget to put it on your page", 13.5f, secondary), lp().apply { topMargin = dpi(2f); marginStart = dpi(4f); bottomMargin = dpi(14f) })
+
         val off = layoutOff()
         val hidden = layoutOrder().filter { it in off }
+        val grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         if (hidden.isEmpty()) {
-            sheet.addView(label("All widgets are already on your page.", 15f, secondary), lp().apply { topMargin = dpi(8f); bottomMargin = dpi(8f) })
-        }
-        for (id in hidden) {
-            val w = catalog.first { it.id == id }
-            val row = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                isClickable = true
-                setOnClickListener { addWidgetFromSheet(id) }
-            }
-            val badge = FrameLayout(activity).apply {
-                background = GradientDrawable().apply { shape = GradientDrawable.RECTANGLE; cornerRadius = dp(10f); setColor(w.color) }
-            }
-            badge.addView(Glyph(activity, w.kind, Color.WHITE), FrameLayout.LayoutParams(dpi(22f), dpi(22f), Gravity.CENTER))
-            row.addView(badge, LinearLayout.LayoutParams(dpi(38f), dpi(38f)))
-            val col = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            col.addView(label(w.title, 16f, primary))
-            if (id == "recent" && recentPkgs.isEmpty()) col.addView(label("Shows after you open an app from home", 12.5f, secondary))
-            row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dpi(14f) })
-            row.addView(
-                label("Add", 14.5f, Color.WHITE, true).apply {
-                    gravity = Gravity.CENTER
-                    background = GradientDrawable().apply { cornerRadius = dp(18f); setColor(blue) }
-                },
-                LinearLayout.LayoutParams(dpi(64f), dpi(36f))
+            grid.addView(
+                label("Every widget is already on your page.", 15f, secondary).apply { gravity = Gravity.CENTER },
+                LinearLayout.LayoutParams(-1, dpi(96f))
             )
-            sheet.addView(row, LinearLayout.LayoutParams(-1, dpi(60f)))
         }
+        val tileBg = if (night) Color.rgb(44, 47, 59) else Color.rgb(255, 255, 255)
+        for (pair in hidden.chunked(2)) {
+            val line = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((idx, id) in pair.withIndex()) {
+                val w = catalog.first { it.id == id }
+                val tile = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dpi(10f), dpi(10f), dpi(10f), dpi(12f))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(24f)
+                        setColor(tileBg)
+                        setStroke(1, Color.argb(if (night) 26 else 40, 128, 132, 145))
+                    }
+                    isClickable = true
+                    setOnClickListener { addWidgetFromSheet(id) }
+                }
+                pressable(tile)
+                val pv = FrameLayout(activity)
+                pv.addView(widgetPreview(w), FrameLayout.LayoutParams(-1, -1))
+                pv.addView(
+                    label("+", 20f, Color.WHITE, true).apply {
+                        gravity = Gravity.CENTER
+                        includeFontPadding = false
+                        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(blue) }
+                    },
+                    FrameLayout.LayoutParams(dpi(26f), dpi(26f), Gravity.TOP or Gravity.END).apply { topMargin = dpi(6f); marginEnd = dpi(6f) }
+                )
+                tile.addView(pv, LinearLayout.LayoutParams(-1, dpi(84f)))
+                tile.addView(label(w.title, 15.5f, primary, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, lp().apply { topMargin = dpi(10f); marginStart = dpi(4f) })
+                tile.addView(
+                    label(if (id == "recent" && recentPkgs.isEmpty()) "Shows after you open an app from home" else w.desc, 12.5f, secondary).apply { minLines = 2; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END },
+                    lp().apply { topMargin = dpi(2f); marginStart = dpi(4f) }
+                )
+                line.addView(tile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (idx == 0) marginEnd = dpi(6f) else marginStart = dpi(6f) })
+            }
+            if (pair.size == 1) line.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dpi(6f) })
+            grid.addView(line, lp().apply { bottomMargin = dpi(12f) })
+        }
+        val sv = ScrollView(activity).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(grid, ViewGroup.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val maxH = (activity.resources.displayMetrics.heightPixels * 0.52f).toInt()
+        val tall = if (hidden.size > 4) maxH else ViewGroup.LayoutParams.WRAP_CONTENT
+        sheet.addView(sv, LinearLayout.LayoutParams(-1, tall))
+
         ov.addView(sheet, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         root.addView(ov, FrameLayout.LayoutParams(-1, -1))
         sheetOverlay = ov
         sheetView = sheet
-        sheet.translationY = dp(600f)
+        sheet.translationY = dp(700f)
         sheet.animate().translationY(0f).setDuration(380).setInterpolator(ease).start()
         ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 260
@@ -1768,6 +1839,57 @@ internal class PageContent(
 
     // ---- views
 
+    /** Chunky pill slider: the fill is the value, a small grip marks the end. Drag anywhere on it. */
+    private class GlassSlider(context: Context, private val accent: Int, private val trackColor: Int, private val gripColor: Int) : View(context) {
+        var max = 100
+        var progress = 0
+            set(v) { field = v.coerceIn(0, max); invalidate() }
+        var onChange: ((Int) -> Unit)? = null
+        private val d = resources.displayMetrics.density
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rect = RectF()
+        private val clip = Path()
+
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            rect.set(0f, 0f, w, h)
+            clip.reset()
+            clip.addRoundRect(rect, h / 2f, h / 2f, Path.Direction.CW)
+            c.save()
+            c.clipPath(clip)
+            paint.color = trackColor
+            c.drawRect(rect, paint)
+            val x = w * (if (max > 0) progress / max.toFloat() else 0f)
+            paint.color = accent
+            c.drawRect(0f, 0f, x, h, paint)
+            c.restore()
+            if (x > 22f * d) {
+                paint.color = gripColor
+                rect.set(x - 12f * d, h / 2f - 8f * d, x - 8f * d, h / 2f + 8f * d)
+                c.drawRoundRect(rect, 2f * d, 2f * d, paint)
+            }
+        }
+
+        private fun setFrom(x: Float) {
+            if (width <= 0) return
+            val p = Math.round((x / width).coerceIn(0f, 1f) * max)
+            if (p != progress) {
+                progress = p
+                onChange?.invoke(p)
+            }
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { parent?.requestDisallowInterceptTouchEvent(true); setFrom(e.x) }
+                MotionEvent.ACTION_MOVE -> setFrom(e.x)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            return true
+        }
+    }
+
     /** Thin rounded bar that fills (and refills) with a smooth ease. */
     private class ThinBar(context: Context, private val color: Int, private val trackColor: Int) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -2013,6 +2135,7 @@ internal class PageContent(
 
     private companion object {
         const val WATER_MAX = 20
+        const val READOUT_SP = 44f // every big number (day, cups, battery, clock, stopwatch)
         const val MAX_APP_RESULTS = 5
     }
 }
