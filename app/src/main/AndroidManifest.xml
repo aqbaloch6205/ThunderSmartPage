@@ -35,5 +35,17 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/premium_clock_info" />
         </receiver>
+
+        <receiver
+            android:name=".PremiumClockCenterWidget"
+            android:exported="true"
+            android:label="@string/premium_clock_center_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/premium_clock_center_info" />
+        </receiver>
     </application>
 </manifest>

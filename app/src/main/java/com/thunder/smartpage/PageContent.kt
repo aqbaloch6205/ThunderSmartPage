@@ -108,7 +108,8 @@ internal class PageContent(
         Widget("battery", "Battery", "Level, charging and temperature", Glyph.BATTERY, Color.rgb(52, 199, 89)),
         Widget("storage", "Storage and memory", "How full your phone is", Glyph.STORAGE, Color.rgb(142, 90, 220)),
         Widget("clock", "Clock", "Large time with your time zone", Glyph.CLOCK, Color.rgb(0, 150, 160), false),
-        Widget("oemclock", "Premium clock", "ColorOS 17 style fluid clock: big two-tone time and date", Glyph.CLOCK, Color.rgb(88, 120, 255), false),
+        Widget("oemclock", "Premium clock (left)", "ColorOS 17 style fluid clock: big two-tone time and date", Glyph.CLOCK, Color.rgb(88, 120, 255), false),
+        Widget("oemclockc", "Premium clock (center)", "Same fluid clock, centered", Glyph.CLOCK, Color.rgb(120, 90, 255), false),
         Widget("month", "Month calendar", "This month at a glance", Glyph.CALENDAR, Color.rgb(88, 86, 214), false),
         Widget("volume", "Volume", "Media, ringtone and alarm sliders", Glyph.VOLUME, Color.rgb(255, 45, 85), false),
         Widget("stopwatch", "Stopwatch", "Start, pause and reset", Glyph.TIMER, Color.rgb(175, 82, 222), false),
@@ -465,7 +466,8 @@ internal class PageContent(
         "battery" -> batteryCard()
         "storage" -> donutRow()
         "clock" -> clockCard()
-        "oemclock" -> premiumClockCard()
+        "oemclock" -> premiumClockCard(false)
+        "oemclockc" -> premiumClockCard(true)
         "month" -> monthCard()
         "volume" -> volumeCard()
         "stopwatch" -> stopwatchCard()
@@ -830,12 +832,13 @@ internal class PageContent(
     }
 
     /** ColorOS 17 style fluid clock: date line, big two-tone time (hour solid, minutes softer). No card, the page shows through. */
-    private fun premiumClockCard(): View {
+    private fun premiumClockCard(center: Boolean): View {
         val c = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpi(6f), dpi(4f), dpi(6f), dpi(4f))
             isClickable = true
             tag = 4
+            if (center) gravity = Gravity.CENTER_HORIZONTAL
         }
         val shadow = Color.argb(if (night) 90 else 40, 0, 0, 0)
         fun clockText(f12: String, f24: String, color: Int, sp: Float, bold: Boolean) = android.widget.TextClock(activity).apply {
@@ -849,8 +852,8 @@ internal class PageContent(
             setShadowLayer(dp(8f), 0f, dp(2f), shadow)
         }
         val soft = Color.argb(179, Color.red(primary), Color.green(primary), Color.blue(primary))
-        c.addView(clockText("EEE, MMM d", "EEE, MMM d", primary, 16f, false), lp())
-        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        c.addView(clockText("EEE, MMM d", "EEE, MMM d", primary, 16f, false).apply { if (center) gravity = Gravity.CENTER_HORIZONTAL }, lp())
+        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; if (center) gravity = Gravity.CENTER_HORIZONTAL }
         row.addView(clockText("hh", "HH", primary, 76f, true))
         row.addView(label(":", 76f, soft).apply {
             includeFontPadding = false
@@ -1972,7 +1975,8 @@ internal class PageContent(
             "battery" -> { inner.addView(light("82%", 26f)); inner.addView(bar(0.82f, w.color), LinearLayout.LayoutParams(-1, dpi(6f)).apply { topMargin = dpi(4f) }) }
             "storage" -> inner.addView(rowOf(dot(38f, Color.rgb(10, 110, 230), true), dot(38f, Color.rgb(255, 149, 0), true)))
             "clock" -> inner.addView(light("7:42", 34f))
-            "oemclock" -> {
+            "oemclock", "oemclockc" -> {
+                if (w.id == "oemclockc") inner.gravity = Gravity.CENTER
                 inner.addView(label("Tue, Sep 17", 11f, secondary, true))
                 inner.addView(rowOf(
                     label("09", 40f, primary, true).apply { typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); includeFontPadding = false },

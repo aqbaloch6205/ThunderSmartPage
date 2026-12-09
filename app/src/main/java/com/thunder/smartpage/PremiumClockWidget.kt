@@ -16,7 +16,9 @@ import android.widget.RemoteViews
  * and on the smart page. The time is drawn by TextClock views inside RemoteViews, so it ticks without any service or alarm.
  * The launcher picks one of three sizes (small / medium / large) by the room the widget has.
  */
-class PremiumClockWidget : AppWidgetProvider() {
+open class PremiumClockWidget : AppWidgetProvider() {
+
+    protected open val layoutRes: Int = R.layout.widget_premium_clock
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         for (id in ids) push(context, manager, id)
@@ -42,7 +44,7 @@ class PremiumClockWidget : AppWidgetProvider() {
     }
 
     private fun build(context: Context, timeSp: Float, dateSp: Float): RemoteViews {
-        val rv = RemoteViews(context.packageName, R.layout.widget_premium_clock)
+        val rv = RemoteViews(context.packageName, layoutRes)
         for (v in intArrayOf(R.id.pc_hour, R.id.pc_colon, R.id.pc_minute)) rv.setTextViewTextSize(v, TypedValue.COMPLEX_UNIT_SP, timeSp)
         rv.setTextViewTextSize(R.id.pc_date, TypedValue.COMPLEX_UNIT_SP, dateSp)
         val open = PendingIntent.getActivity(
@@ -53,4 +55,9 @@ class PremiumClockWidget : AppWidgetProvider() {
         rv.setOnClickPendingIntent(R.id.pc_root, open)
         return rv
     }
+}
+
+/** Same clock, everything centered (the date line and the time sit in the middle of the widget). */
+class PremiumClockCenterWidget : PremiumClockWidget() {
+    override val layoutRes: Int = R.layout.widget_premium_clock_center
 }
