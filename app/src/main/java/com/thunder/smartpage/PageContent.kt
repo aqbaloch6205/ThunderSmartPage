@@ -209,6 +209,9 @@ internal class PageContent(
 
     fun release() {
         try { awHost?.stopListening() } catch (_: Throwable) {}
+        awWaiters.clear()
+        awPreviews.clear()
+        pool.shutdownNow()
         searching = false
         searchWindows.toList().forEach { removeSearchWindow(it) }
         try {
@@ -1041,6 +1044,7 @@ internal class PageContent(
         bubbleEditGlyph?.visibility = if (on) View.GONE else View.VISIBLE
         bubbleDoneGlyph?.visibility = if (on) View.VISIBLE else View.GONE
         if (on) {
+            loadAndroidWidgets(null) // ready by the time the picker's Android tab is opened
             pill?.isClickable = false
             pill?.animate()?.alpha(0f)?.setDuration(160)?.withEndAction { if (editing) pill?.visibility = View.INVISIBLE }?.start()
             add?.visibility = View.VISIBLE
@@ -1349,12 +1353,19 @@ internal class PageContent(
             return tile
         }
 
-        fun fill(tiles: List<TileSpec>, empty: String) {
+        var gen = 0
+        fun message(text: String) {
             grid.removeAllViews()
-            if (tiles.isEmpty()) {
-                grid.addView(label(empty, 15f, secondary).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, dpi(96f)))
-            }
-            for (pair in tiles.chunked(2)) {
+            grid.addView(label(text, 15f, secondary).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, dpi(96f)))
+        }
+
+        /** Tiles go in two columns; [batched] adds a few rows per frame so a long list never freezes the page. */
+        fun fill(tiles: List<TileSpec>, empty: String, batched: Boolean) {
+            val mine = ++gen
+            if (tiles.isEmpty()) { message(empty); return }
+            grid.removeAllViews()
+            val rows = tiles.chunked(2)
+            fun addRow(pair: List<TileSpec>) {
                 val line = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
                 for ((idx, t) in pair.withIndex()) {
                     line.addView(tile(t), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (idx == 0) marginEnd = dpi(6f) else marginStart = dpi(6f) })
@@ -1362,6 +1373,17 @@ internal class PageContent(
                 if (pair.size == 1) line.addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dpi(6f) })
                 grid.addView(line, lp().apply { bottomMargin = dpi(12f) })
             }
+            if (!batched) { rows.forEach { addRow(it) }; return }
+            var next = 0
+            val step = object : Runnable {
+                override fun run() {
+                    if (mine != gen || sheetOverlay == null) return
+                    var n = 0
+                    while (n < 2 && next < rows.size) { addRow(rows[next++]); n++ }
+                    if (next < rows.size) grid.postOnAnimation(this)
+                }
+            }
+            step.run()
         }
 
         fun pageTiles(): List<TileSpec> {
@@ -1372,25 +1394,24 @@ internal class PageContent(
             }
         }
 
-        fun androidTiles(): List<TileSpec> = androidProviders().map { info ->
-            val pkg = info.provider.packageName
-            val cols = ((info.minWidth / density + 30f) / 70f).toInt().coerceAtLeast(1)
-            val rows = ((info.minHeight / density + 30f) / 70f).toInt().coerceAtLeast(1)
-            val title = try { info.loadLabel(activity.packageManager) ?: appLabel(pkg) } catch (_: Throwable) { appLabel(pkg) }
-            TileSpec(title, appLabel(pkg) + "  ·  " + cols + "×" + rows, {
+        fun androidTiles(list: List<AwEntry>): List<TileSpec> = list.map { e ->
+            TileSpec(e.title, e.app + "  ·  " + e.cols + "×" + e.rows, {
+                val img = ImageView(activity).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setPadding(dpi(8f), dpi(8f), dpi(8f), dpi(8f))
+                }
+                // the preview is decoded on a worker thread; the tile shows up at once
+                val cached = awPreviews[e.info.provider.flattenToString()]
+                if (cached != null) img.setImageDrawable(cached.constantState?.newDrawable() ?: cached)
+                else bg {
+                    val d = previewOf(e)
+                    ui.post { if (d != null) img.setImageDrawable(d.constantState?.newDrawable() ?: d) }
+                }
                 FrameLayout(activity).apply {
                     background = GradientDrawable().apply { cornerRadius = dp(16f); setColor(Color.argb(if (night) 40 else 30, 128, 132, 145)) }
-                    val img = ImageView(activity).apply {
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        setPadding(dpi(8f), dpi(8f), dpi(8f), dpi(8f))
-                        try {
-                            setImageDrawable(info.loadPreviewImage(activity, 0) ?: info.loadIcon(activity, 0))
-                        } catch (_: Throwable) {
-                        }
-                    }
                     addView(img, FrameLayout.LayoutParams(-1, -1))
                 }
-            }) { addAndroidWidget(info) }
+            }) { addAndroidWidget(e.info) }
         }
 
         var tab = 0
@@ -1403,8 +1424,16 @@ internal class PageContent(
                 c.setTextColor(if (sel) Color.WHITE else primary)
                 c.background = GradientDrawable().apply { cornerRadius = dp(18f); setColor(if (sel) blue else tileBg) }
             }
-            if (t == 0) fill(pageTiles(), "Every widget is already on your page.")
-            else fill(androidTiles(), "No Android widgets found.")
+            gen++
+            if (t == 0) fill(pageTiles(), "Every widget is already on your page.", false)
+            else {
+                val ready = awEntries
+                if (ready != null) fill(androidTiles(ready), "No Android widgets found.", true)
+                else {
+                    message("Loading widgets…")
+                    loadAndroidWidgets { if (tab == 1 && sheetOverlay === ov) fill(androidTiles(awEntries ?: emptyList()), "No Android widgets found.", true) }
+                }
+            }
             val pages = pageTiles().size
             val lpv = sv.layoutParams as LinearLayout.LayoutParams
             lpv.height = if (t == 1 || pages > 4) maxH else ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1455,6 +1484,58 @@ internal class PageContent(
         pkg
     }
 
+    private class AwEntry(val info: AppWidgetProviderInfo, val title: String, val app: String, val cols: Int, val rows: Int)
+
+    private val pool: java.util.concurrent.ExecutorService by lazy { java.util.concurrent.Executors.newFixedThreadPool(4) }
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Runs [r] on one of the worker threads (quietly nothing once the page has been released). */
+    private fun bg(r: () -> Unit) {
+        try { pool.execute { try { r() } catch (_: Throwable) {} } } catch (_: Throwable) {}
+    }
+    @Volatile
+    private var awEntries: List<AwEntry>? = null
+    private var awLoading = false
+    private val awWaiters = ArrayList<() -> Unit>()
+    private val awPreviews = java.util.concurrent.ConcurrentHashMap<String, android.graphics.drawable.Drawable>()
+
+    /** Lists the installed Android widgets on a worker thread (and warms their previews on four more), then calls [done] on the main thread. */
+    private fun loadAndroidWidgets(done: (() -> Unit)?) {
+        if (awEntries != null) { done?.invoke(); return }
+        if (done != null) awWaiters += done
+        if (awLoading) return
+        awLoading = true
+        bg {
+            val list = try {
+                androidProviders().map { info ->
+                    val pkg = info.provider.packageName
+                    val cols = ((info.minWidth / density + 30f) / 70f).toInt().coerceAtLeast(1)
+                    val rows = ((info.minHeight / density + 30f) / 70f).toInt().coerceAtLeast(1)
+                    val title = try { info.loadLabel(activity.packageManager) ?: pkg } catch (_: Throwable) { pkg }
+                    AwEntry(info, title, appLabel(pkg), cols, rows)
+                }
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            list.forEach { e -> bg { previewOf(e) } }
+            ui.post {
+                awEntries = list
+                awLoading = false
+                val w = awWaiters.toList()
+                awWaiters.clear()
+                w.forEach { it() }
+            }
+        }
+    }
+
+    private fun previewOf(e: AwEntry): android.graphics.drawable.Drawable? {
+        val key = e.info.provider.flattenToString()
+        awPreviews[key]?.let { return it }
+        val d = try { e.info.loadPreviewImage(activity, 0) ?: e.info.loadIcon(activity, 0) } catch (_: Throwable) { null }
+        if (d != null) awPreviews[key] = d
+        return d
+    }
+
     private fun androidProviders(): List<AppWidgetProviderInfo> = try {
         AppWidgetManager.getInstance(activity).installedProviders
             .filter { it.provider.packageName != activity.packageName && (it.widgetCategory and AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) != 0 }
@@ -1469,12 +1550,18 @@ internal class PageContent(
         val info = try { AppWidgetManager.getInstance(activity).getAppWidgetInfo(id) } catch (_: Throwable) { null } ?: return null
         val hv = try { host.createView(activity, id, info) } catch (_: Throwable) { return null }
         val wPx = activity.resources.displayMetrics.widthPixels - dpi(32f)
-        val hPx = (if (info.minHeight > 0) info.minHeight else dpi(110f)).coerceIn(dpi(72f), dpi(380f))
+        // full page width, the height keeps the shape the widget has on the home screen (its default cells, else its minimum size)
+        val aspect = when {
+            Build.VERSION.SDK_INT >= 31 && info.targetCellWidth > 0 && info.targetCellHeight > 0 -> info.targetCellHeight / info.targetCellWidth.toFloat()
+            info.minWidth > 0 && info.minHeight > 0 -> info.minHeight / info.minWidth.toFloat()
+            else -> 0.5f
+        }
+        val hPx = (wPx * aspect).toInt().coerceIn(dpi(96f), dpi(320f))
         val box = FrameLayout(activity).apply {
-            background = frost(dp(28f), false)
+            // no frame behind it: the widget draws its own background, exactly as on the home screen
             clipToOutline = true
             outlineProvider = object : android.view.ViewOutlineProvider() {
-                override fun getOutline(v: View, outline: android.graphics.Outline) = outline.setRoundRect(0, 0, v.width, v.height, dp(28f))
+                override fun getOutline(v: View, outline: android.graphics.Outline) = outline.setRoundRect(0, 0, v.width, v.height, dp(24f))
             }
         }
         box.addView(hv, FrameLayout.LayoutParams(-1, hPx))
