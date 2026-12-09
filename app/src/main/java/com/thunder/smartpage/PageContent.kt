@@ -2874,9 +2874,14 @@ internal class PageContent(
      */
     private class JetSfx {
         private val rate = 32000
-        private val tracks = HashMap<String, android.media.AudioTrack>()
-        private val lens = HashMap<String, Int>()
-        private var started = false
+        // v8: PCM lives in one process-wide bank (generated once, only when sound is on).
+        // AudioTracks are created per play and released right after, never kept around.
+        private val tracks = HashMap<String, android.media.AudioTrack>()   // voices that are playing right now
+        private val main = android.os.Handler(android.os.Looper.getMainLooper())
+        private companion object {
+            val bank = HashMap<String, ShortArray>()
+            @Volatile var building = false
+        }
         private val rng = java.util.Random(11)
         private val tp = (2.0 * Math.PI).toFloat()
 
@@ -2887,8 +2892,10 @@ internal class PageContent(
         private fun nz() = rng.nextFloat() * 2f - 1f
 
         fun prepare() {
-            if (started) return
-            started = true
+            synchronized(bank) {
+                if (building || bank.isNotEmpty()) return
+                building = true
+            }
             Thread {
                 try {
                     // rocket motor ignition + whoosh (rising band-pass noise, crackle)
@@ -3041,7 +3048,8 @@ internal class PageContent(
                         val mod = 1f + 0.12f * sn(tp * 3f * tt)
                         (e1 * 1.8f + e2 * 3.2f + 0.16f * sn(tp * 84f * tt) + 0.09f * sn(tp * 168f * tt) + 0.05f * sn(tp * 1260f * tt)) * mod
                     }
-                } catch (_: Throwable) {}
+                } catch (_: Throwable) {
+                } finally { building = false }
             }.start()
         }
 
@@ -3108,33 +3116,54 @@ internal class PageContent(
         }
 
         private fun store(name: String, s: ShortArray, n: Int) {
-            val tr = android.media.AudioTrack.Builder()
-                .setAudioAttributes(
-                    android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_GAME)
-                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    android.media.AudioFormat.Builder()
-                        .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(rate)
-                        .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(n * 2)
-                .setTransferMode(android.media.AudioTrack.MODE_STATIC)
-                .build()
-            tr.write(s, 0, n)
-            synchronized(tracks) { tracks[name] = tr; lens[name] = n }
+            synchronized(bank) { bank[name] = s }
         }
 
-        fun has(name: String): Boolean = synchronized(tracks) { tracks.containsKey(name) }
+        fun has(name: String): Boolean = synchronized(bank) { bank.containsKey(name) }
+
+        private fun newTrack(s: ShortArray): android.media.AudioTrack? {
+            return try {
+                val tr = android.media.AudioTrack.Builder()
+                    .setAudioAttributes(
+                        android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_GAME)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        android.media.AudioFormat.Builder()
+                            .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(rate)
+                            .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(s.size * 2)
+                    .setTransferMode(android.media.AudioTrack.MODE_STATIC)
+                    .build()
+                tr.write(s, 0, s.size)
+                tr
+            } catch (_: Throwable) { null }
+        }
+
+        private fun drop(name: String) {
+            val tr = synchronized(tracks) { tracks.remove(name) } ?: return
+            try { tr.stop() } catch (_: Throwable) {}
+            try { tr.release() } catch (_: Throwable) {}
+        }
 
         fun playLoop(name: String, vol: Float = 1f) {
-            val tr = synchronized(tracks) { tracks[name] } ?: return
-            val n = synchronized(tracks) { lens[name] } ?: return
-            try { tr.stop(); tr.reloadStaticData(); tr.setLoopPoints(0, n, -1); tr.setVolume(vol); tr.play() } catch (_: Throwable) {}
+            val s = synchronized(bank) { bank[name] } ?: return
+            drop(name)
+            val tr = newTrack(s) ?: return
+            try {
+                tr.setLoopPoints(0, s.size, -1)
+                tr.setVolume(vol)
+                tr.play()
+            } catch (_: Throwable) {
+                try { tr.release() } catch (_: Throwable) {}
+                return
+            }
+            synchronized(tracks) { tracks[name] = tr }
         }
 
         fun vol(name: String, v: Float) {
@@ -3143,22 +3172,36 @@ internal class PageContent(
         }
 
         fun play(name: String, vol: Float = 1f) {
-            val tr = synchronized(tracks) { tracks[name] } ?: return
-            try { tr.stop(); tr.reloadStaticData(); tr.setVolume(vol); tr.play() } catch (_: Throwable) {}
-        }
-
-        fun stop(name: String) {
-            val tr = synchronized(tracks) { tracks[name] } ?: return
-            try { tr.stop() } catch (_: Throwable) {}
-        }
-
-        fun release() {
-            synchronized(tracks) {
-                for (tr in tracks.values) { try { tr.release() } catch (_: Throwable) {} }
-                tracks.clear()
-                lens.clear()
+            val s = synchronized(bank) { bank[name] } ?: return
+            val busy = synchronized(tracks) { tracks.size - (if (tracks.containsKey(name)) 1 else 0) }
+            if (busy >= 8) return
+            drop(name)
+            val tr = newTrack(s) ?: return
+            try {
+                tr.setVolume(vol)
+                tr.play()
+            } catch (_: Throwable) {
+                try { tr.release() } catch (_: Throwable) {}
+                return
             }
-            started = false
+            synchronized(tracks) { tracks[name] = tr }
+            val ms = s.size * 1000L / rate + 200L
+            main.postDelayed({
+                val cur = synchronized(tracks) { tracks[name] }
+                if (cur === tr) drop(name)
+            }, ms)
+        }
+
+        fun stop(name: String) { drop(name) }
+
+        /** Stops and frees every voice (widget hidden, screen off, sound off, detached). The PCM bank stays. */
+        fun release() {
+            main.removeCallbacksAndMessages(null)
+            val all = synchronized(tracks) { val l = ArrayList(tracks.values); tracks.clear(); l }
+            for (tr in all) {
+                try { tr.stop() } catch (_: Throwable) {}
+                try { tr.release() } catch (_: Throwable) {}
+            }
         }
     }
 
@@ -3263,7 +3306,7 @@ internal class PageContent(
         private val j10Intake = Path()
         private var shooter = 0   // 0 = JF-17 (PL-5), 1 = J-10C (PL-15)
         private var nextShot = 1
-        private var soundOn = true
+        private var soundOn = false
         private val sfx = JetSfx()
         // per-engagement variation (re-rolled on every tap)
         private val vr = java.util.Random()
@@ -3348,6 +3391,13 @@ internal class PageContent(
         private var fpCamZ = 0f
         private var fpTilt = 3f
         private var fpPan = 0f
+        private var sunGlow: android.graphics.Shader? = null
+        private var vigI: android.graphics.Shader? = null
+        private var cgH = -1f
+        private var cgTop = 0
+        private var cgBot = 0
+        private var cgTopS: android.graphics.Shader? = null
+        private var cgBotS: android.graphics.Shader? = null
 
         init {
             // ---- JF-17 (units: 100 long, tail 3 .. nose 100, nose to the right) ----
@@ -3424,7 +3474,7 @@ internal class PageContent(
             j10Wing.moveTo(70f, 23f); j10Wing.lineTo(40f, 22.6f); j10Wing.lineTo(8f, 28.6f); j10Wing.lineTo(38f, 28.9f); j10Wing.close()
             j10Canard.moveTo(82f, 19f); j10Canard.lineTo(74f, 14.4f); j10Canard.lineTo(78f, 19.6f); j10Canard.close()
             j10Intake.moveTo(62f, 22.5f); j10Intake.lineTo(76f, 22f); j10Intake.lineTo(80f, 25f); j10Intake.lineTo(78f, 28f); j10Intake.lineTo(63f, 28.2f); j10Intake.close()
-            soundOn = try { context.getSharedPreferences("jet_sfx", Context.MODE_PRIVATE).getBoolean("on", true) } catch (_: Throwable) { true }
+            soundOn = try { context.getSharedPreferences("jet_sfx", Context.MODE_PRIVATE).getBoolean("sfx_on_v8", false) } catch (_: Throwable) { false }
             rollSlots(true, true)
             fpRandom(true)
         }
@@ -3525,12 +3575,13 @@ internal class PageContent(
             }
         }
 
-        private fun play(n: String, vol: Float = 1f) { if (soundOn) sfx.play(n, vol) }
+        private fun play(n: String, vol: Float = 1f) { if (soundOn && active) sfx.play(n, vol) }
 
         private fun toggleSound() {
             soundOn = !soundOn
-            try { context.getSharedPreferences("jet_sfx", Context.MODE_PRIVATE).edit().putBoolean("on", soundOn).apply() } catch (_: Throwable) {}
+            try { context.getSharedPreferences("jet_sfx", Context.MODE_PRIVATE).edit().putBoolean("sfx_on_v8", soundOn).apply() } catch (_: Throwable) {}
             if (soundOn) { sfx.prepare(); postDelayed({ play("radio", 0.6f) }, 400L) }
+            else { sfx.release(); engineOn = false }
             invalidate()
         }
 
@@ -3603,15 +3654,20 @@ internal class PageContent(
             play("rwr", 0.8f)
         }
 
-        /** Engine bed: loops while sound is on and the widget is actually visible. */
+        /** Engine bed: loops only while sound is on AND the widget is really on screen (animation running). */
         private fun engineTick() {
-            val vis = soundOn && isShown && windowVisibility == View.VISIBLE
-            if (!vis) {
+            if (!(soundOn && active)) {
                 if (engineOn) { sfx.stop("engine"); engineOn = false }
                 return
             }
             if (!engineOn) {
-                if (sfx.has("engine")) { sfx.playLoop("engine", 0.2f); engineOn = true }
+                if (!sfx.has("engine")) return
+                engFrame++
+                if (engFrame % 20 != 0) return
+                val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                if (am != null && am.isMusicActive) return   // somebody else is playing: do not pile on
+                sfx.playLoop("engine", 0.2f)
+                engineOn = true
                 return
             }
             engFrame++
@@ -3648,6 +3704,10 @@ internal class PageContent(
             )
             val wf = w.toFloat()
             val hf = h.toFloat()
+            sunGlow = android.graphics.RadialGradient(wf * 0.14f, hf * 0.3f, hf * 0.55f, Color.argb(120, 255, 236, 190), Color.argb(0, 255, 236, 190), android.graphics.Shader.TileMode.CLAMP)
+            vigI = android.graphics.RadialGradient(wf * 0.5f, hf * 0.5f, wf * 0.62f,
+                intArrayOf(Color.argb(0, 0, 0, 0), Color.argb(0, 0, 0, 0), Color.argb(130, 0, 0, 0)),
+                floatArrayOf(0f, 0.55f, 1f), android.graphics.Shader.TileMode.CLAMP)
             vig = android.graphics.RadialGradient(
                 wf * 0.5f, hf * 0.5f, wf * 0.62f,
                 intArrayOf(Color.argb(0, 0, 0, 0), Color.argb(0, 0, 0, 0), Color.argb(150, 0, 0, 0)),
@@ -3668,10 +3728,68 @@ internal class PageContent(
                 floatArrayOf(0f, 0.6f, 1f), android.graphics.Shader.TileMode.CLAMP)
         }
 
+        // ---- v8: animation + sound only while the widget is really visible on a lit screen ----
+        private var active = false
+        private var screenOn = true
+        private var powerSave = false
+        private val visR = android.graphics.Rect()
+        private val scrollL = android.view.ViewTreeObserver.OnScrollChangedListener { evalActive() }
+        private val layoutL = android.view.ViewTreeObserver.OnGlobalLayoutListener { evalActive() }
+
+        private fun onScreen(): Boolean {
+            if (!isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE || width <= 0 || height <= 0) return false
+            if (!getGlobalVisibleRect(visR)) return false
+            return visR.height() * 2 >= height && visR.width() * 2 >= width
+        }
+
+        private fun evalActive() {
+            val a = screenOn && onScreen()
+            if (a == active) return
+            active = a
+            if (a) startAnim() else stopAnim()
+        }
+
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            super.onWindowVisibilityChanged(visibility)
+            if (isAttachedToWindow) evalActive()
+        }
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            if (isAttachedToWindow) evalActive()
+        }
+
+        override fun onScreenStateChanged(screenState: Int) {
+            super.onScreenStateChanged(screenState)
+            screenOn = screenState == View.SCREEN_STATE_ON
+            if (isAttachedToWindow) evalActive()
+        }
+
+        /** 60 fps only while something is happening; idle ambience runs at ~30 fps (~20 in battery saver). */
+        private fun frameGap(busy: Boolean): Long =
+            if (busy) (if (powerSave) 28000000L else 14000000L) else (if (powerSave) 45000000L else 28000000L)
+
+        private fun stopAnim() {
+            anim?.cancel()
+            anim = null
+            lastNs = 0L
+            engineOn = false
+            sfx.release()
+        }
+
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            screenOn = pm?.isInteractive ?: true
+            viewTreeObserver.addOnScrollChangedListener(scrollL)
+            viewTreeObserver.addOnGlobalLayoutListener(layoutL)
+            evalActive()
+        }
+
+        private fun startAnim() {
             anim?.cancel()
             lastNs = 0L
+            powerSave = (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode ?: false
             if (soundOn) sfx.prepare()
             anim = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 1000
@@ -3679,6 +3797,8 @@ internal class PageContent(
                 interpolator = android.view.animation.LinearInterpolator()
                 addUpdateListener {
                     val now = System.nanoTime()
+                    val busy = boost > 0.02f || when (scene) { 0 -> state != 0; 1 -> !s2done; else -> fpTimer > 0f }
+                    if (lastNs != 0L && now - lastNs < frameGap(busy)) return@addUpdateListener
                     val sd = when (scene) {
                         0 -> if (state == 1 && t > 30f) 0.35f else if (state == 2 && t < 12f) 0.5f else if (state == 5 && t > 52f && t < 66f) 0.55f else 1f // slow-mo at impact
                         1 -> if (mtime(s2t) in 288f..332f) 0.35f else 1f
@@ -3728,10 +3848,14 @@ internal class PageContent(
         }
 
         override fun onDetachedFromWindow() {
-            anim?.cancel()
-            anim = null
-            engineOn = false
-            sfx.release()
+            try {
+                if (viewTreeObserver.isAlive) {
+                    viewTreeObserver.removeOnScrollChangedListener(scrollL)
+                    viewTreeObserver.removeOnGlobalLayoutListener(layoutL)
+                }
+            } catch (_: Throwable) {}
+            active = false
+            stopAnim()
             super.onDetachedFromWindow()
         }
 
@@ -3832,9 +3956,14 @@ internal class PageContent(
         /** Film look: vignette, grain, colour grade, letterbox bars. */
         private fun cinematicOverlay(c: Canvas, w: Float, h: Float, d: Float, bar: Float, gradeTop: Int, gradeBot: Int) {
             paint.style = Paint.Style.FILL
-            paint.shader = grad(0f, h * 0.55f, intArrayOf(gradeTop, 0), floatArrayOf(0f, 1f))
+            if (cgH != h || cgTop != gradeTop || cgBot != gradeBot) {
+                cgH = h; cgTop = gradeTop; cgBot = gradeBot
+                cgTopS = grad(0f, h * 0.55f, intArrayOf(gradeTop, 0), floatArrayOf(0f, 1f))
+                cgBotS = grad(h * 0.45f, h, intArrayOf(0, gradeBot), floatArrayOf(0f, 1f))
+            }
+            paint.shader = cgTopS
             c.drawRect(0f, 0f, w, h * 0.55f, paint)
-            paint.shader = grad(h * 0.45f, h, intArrayOf(0, gradeBot), floatArrayOf(0f, 1f))
+            paint.shader = cgBotS
             c.drawRect(0f, h * 0.45f, w, h, paint)
             paint.shader = vig
             c.drawRect(0f, 0f, w, h, paint)
@@ -5217,7 +5346,7 @@ internal class PageContent(
             paint.style = Paint.Style.FILL
             paint.shader = skyShader
             c.drawRect(-10f * d, -10f * d, w + 10f * d, h + 10f * d, paint)
-            paint.shader = android.graphics.RadialGradient(w * 0.14f, h * 0.3f, h * 0.55f, Color.argb(120, 255, 236, 190), Color.argb(0, 255, 236, 190), android.graphics.Shader.TileMode.CLAMP)
+            paint.shader = sunGlow
             c.drawRect(-10f * d, -10f * d, w + 10f * d, h + 10f * d, paint)
             paint.shader = null
             // distant mountains (two layers, slow parallax)
@@ -5498,12 +5627,7 @@ internal class PageContent(
                 c.drawRect(0f, 0f, w, h, paint)
             }
             // cinematic vignette + letterbox bars
-            paint.shader = android.graphics.RadialGradient(
-                w * 0.5f, h * 0.5f, w * 0.62f,
-                intArrayOf(Color.argb(0, 0, 0, 0), Color.argb(0, 0, 0, 0), Color.argb(130, 0, 0, 0)),
-                floatArrayOf(0f, 0.55f, 1f),
-                android.graphics.Shader.TileMode.CLAMP
-            )
+            paint.shader = vigI
             c.drawRect(0f, 0f, w, h, paint)
             paint.shader = null
             paint.color = Color.BLACK
