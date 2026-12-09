@@ -26,7 +26,8 @@ internal object Motion {
 }
 
 /** A pill that blurs the PAGE behind it (the cards scrolling under), not the wallpaper. */
-internal class FrostPill(context: Context, private val night: Boolean, private val corner: Float) : LinearLayout(context) {
+/** [thick] = a stronger tint, for sheets that carry text and tiles. */
+internal class FrostPill(context: Context, private val night: Boolean, private val corner: Float, private val thick: Boolean = false) : LinearLayout(context) {
 
     var scroller: View? = null
     var content: View? = null
@@ -61,7 +62,10 @@ internal class FrostPill(context: Context, private val night: Boolean, private v
         }
         canvas.drawRenderNode(node)
         // Same recipe as the engine's dock glass: light tint over the blur, white sheen at the top, 1dp rim fading out downward.
-        canvas.drawColor(if (night) Color.argb(52, 30, 32, 42) else Color.argb(46, 255, 255, 255))
+        canvas.drawColor(
+            if (thick) { if (night) Color.argb(150, 26, 28, 38) else Color.argb(150, 248, 250, 255) }
+            else if (night) Color.argb(52, 30, 32, 42) else Color.argb(46, 255, 255, 255)
+        )
         val w = width.toFloat()
         val h = height.toFloat()
         val d = resources.displayMetrics.density

@@ -434,6 +434,7 @@ internal class PageContent(
             val v = buildWidget(id) ?: continue
             val h = EditHolder(id)
             h.addView(v, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            (v.tag as? Int)?.let { w -> h.anchorBadge(w) }
             h.badge.bringToFront() // the badge must sit above the card or the card takes the tap
             widgetViews += h
             c.addView(h, lp().apply { bottomMargin = dpi(12f) })
@@ -981,7 +982,12 @@ internal class PageContent(
             addView(badge, LayoutParams(dpi(28f), dpi(28f), Gravity.TOP or Gravity.END))
         }
 
-        private fun hitBadge(x: Float, y: Float) = x > badge.left - dp(12f) && y < badge.bottom + dp(12f)
+        private fun hitBadge(x: Float, y: Float) = x > badge.left - dp(12f) && x < badge.right + dp(12f) && y < badge.bottom + dp(12f)
+
+        /** A widget narrower than the page: the remove badge sits on its own top-right corner. */
+        fun anchorBadge(widthPx: Int) {
+            badge.layoutParams = LayoutParams(dpi(28f), dpi(28f), Gravity.TOP or Gravity.START).apply { leftMargin = (widthPx - dpi(28f)).coerceAtLeast(0) }
+        }
 
         override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
             if (!editMode) return false
@@ -1294,25 +1300,24 @@ internal class PageContent(
             setOnClickListener { closeAddSheet() }
         }
         val r = dp(32f)
-        val sheet = LinearLayout(activity).apply {
+        // glass like the search pill: the page behind it, blurred; it runs 40dp past the screen so only the top corners show
+        val sheet = FrostPill(activity, night, r, true).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dpi(18f), dpi(10f), dpi(18f), bottomInsetPx + dpi(16f))
-            background = GradientDrawable().apply {
-                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-                setColor(if (night) Color.rgb(30, 32, 41) else Color.rgb(244, 246, 251))
-            }
+            setPadding(dpi(18f), dpi(10f), dpi(18f), bottomInsetPx + dpi(16f) + dpi(40f))
             isClickable = true
+            scroller = scrollView
+            content = pageCol
         }
         sheet.addView(
             View(activity).apply {
-                background = GradientDrawable().apply { cornerRadius = dp(2f); setColor(Color.argb(if (night) 80 else 70, 128, 132, 145)) }
+                background = GradientDrawable().apply { cornerRadius = dp(2f); setColor(Color.argb(if (night) 110 else 90, 128, 132, 145)) }
             },
             LinearLayout.LayoutParams(dpi(36f), dpi(4f)).apply { gravity = Gravity.CENTER_HORIZONTAL }
         )
         sheet.addView(label("Add widget", 22f, primary, true), lp().apply { topMargin = dpi(16f); marginStart = dpi(4f) })
         sheet.addView(label("Tap a widget to put it on your page", 13.5f, secondary), lp().apply { topMargin = dpi(2f); marginStart = dpi(4f); bottomMargin = dpi(12f) })
 
-        val tileBg = if (night) Color.rgb(44, 47, 59) else Color.rgb(255, 255, 255)
+        val tileBg = if (night) Color.argb(46, 255, 255, 255) else Color.argb(150, 255, 255, 255)
         val grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val sv = ScrollView(activity).apply {
             isVerticalScrollBarEnabled = false
@@ -1453,12 +1458,12 @@ internal class PageContent(
         sheet.addView(sv, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
         show(0)
 
-        ov.addView(sheet, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        ov.addView(sheet, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { bottomMargin = -dpi(40f) })
         root.addView(ov, FrameLayout.LayoutParams(-1, -1))
         sheetOverlay = ov
         sheetView = sheet
         sheet.translationY = dp(700f)
-        sheet.animate().translationY(0f).setDuration(380).setInterpolator(ease).start()
+        sheet.animate().translationY(0f).setDuration(380).setInterpolator(ease).setUpdateListener { sheet.invalidate() }.start()
         ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 260
             addUpdateListener { ov.setBackgroundColor(Color.argb((it.animatedFraction * 120f).toInt(), 0, 0, 0)) }
@@ -1472,7 +1477,7 @@ internal class PageContent(
         sheetOverlay = null
         sheetView = null
         ov.isClickable = false
-        if (sheet != null) sheet.animate().translationY((sheet.height + dpi(40f)).toFloat()).setDuration(240).setInterpolator(ease).start()
+        if (sheet != null) sheet.animate().translationY((sheet.height + dpi(40f)).toFloat()).setDuration(240).setInterpolator(ease).setUpdateListener { sheet.invalidate() }.start()
         ov.animate().alpha(0f).setDuration(260).withEndAction { rootView?.removeView(ov) }.start()
     }
 
@@ -1593,14 +1598,12 @@ internal class PageContent(
         val host = awHost ?: return null
         val info = try { AppWidgetManager.getInstance(activity).getAppWidgetInfo(id) } catch (_: Throwable) { null } ?: return null
         val hv = try { host.createView(activity, id, info) } catch (_: Throwable) { return null }
-        val wPx = activity.resources.displayMetrics.widthPixels - dpi(32f)
-        // full page width, the height keeps the shape the widget has on the home screen (its default cells, else its minimum size)
-        val aspect = when {
-            Build.VERSION.SDK_INT >= 31 && info.targetCellWidth > 0 && info.targetCellHeight > 0 -> info.targetCellHeight / info.targetCellWidth.toFloat()
-            info.minWidth > 0 && info.minHeight > 0 -> info.minHeight / info.minWidth.toFloat()
-            else -> 0.5f
-        }
-        val hPx = (wPx * aspect).toInt().coerceIn(dpi(96f), dpi(320f))
+        // same size as on the home screen: the page is 4 cells wide, the widget takes its own cells (default size, else its minimum)
+        val cellW = (activity.resources.displayMetrics.widthPixels - dpi(32f)) / 4f
+        val cols = (if (Build.VERSION.SDK_INT >= 31 && info.targetCellWidth > 0) info.targetCellWidth else ((info.minWidth / density + 30f) / 70f).toInt()).coerceIn(1, 4)
+        val rows = (if (Build.VERSION.SDK_INT >= 31 && info.targetCellHeight > 0) info.targetCellHeight else ((info.minHeight / density + 30f) / 70f).toInt()).coerceIn(1, 5)
+        val wPx = (cellW * cols).toInt()
+        val hPx = (cellW * 0.94f * rows).toInt().coerceAtMost(dpi(380f))
         val box = WidgetBox().apply {
             // no frame behind it: the widget draws its own background, exactly as on the home screen
             clipToOutline = true
@@ -1608,14 +1611,18 @@ internal class PageContent(
                 override fun getOutline(v: View, outline: android.graphics.Outline) = outline.setRoundRect(0, 0, v.width, v.height, dp(24f))
             }
         }
-        box.addView(hv, FrameLayout.LayoutParams(-1, hPx))
+        box.addView(hv, FrameLayout.LayoutParams(-1, -1))
         try {
             val wDp = (wPx / density).toInt()
             val hDp = (hPx / density).toInt()
             hv.updateAppWidgetSize(Bundle(), wDp, hDp, wDp, hDp)
         } catch (_: Throwable) {
         }
-        return box
+        // narrower than the page: it sits at the start, like on the home screen
+        return FrameLayout(activity).apply {
+            tag = wPx
+            addView(box, FrameLayout.LayoutParams(wPx, hPx, Gravity.START))
+        }
     }
 
     /** Binds a new widget id to [info], puts it at the end of the page and opens its setup screen if it needs one. */
