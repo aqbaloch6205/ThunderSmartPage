@@ -109,7 +109,7 @@ internal class PageContent(
         Widget("month", "Month calendar", "This month at a glance", Glyph.CALENDAR, Color.rgb(88, 86, 214), false),
         Widget("volume", "Volume", "Media, ringtone and alarm sliders", Glyph.VOLUME, Color.rgb(255, 45, 85), false),
         Widget("stopwatch", "Stopwatch", "Start, pause and reset", Glyph.TIMER, Color.rgb(175, 82, 222), false),
-        Widget("jf17", "JF-17 Thunder", "JF-17 side view with HUD, tap to shoot down a Rafale", Glyph.TIMER, Color.rgb(1, 100, 60), false),
+        Widget("jf17", "JF-17 Thunder", "JF-17 + J-10C, HUD, sound, tap to shoot down a Rafale", Glyph.TIMER, Color.rgb(1, 100, 60), false),
         Widget("network", "Network speed", "Live download and upload speed", Glyph.WIFI, Color.rgb(48, 176, 199), false),
         Widget("worldclock", "World clock", "Karachi, London, Dubai and New York", Glyph.CLOCK, Color.rgb(255, 159, 10), false),
         Widget("focus", "Focus timer", "15, 25 or 45 minutes of focus", Glyph.TIMER, Color.rgb(255, 69, 58), false),
@@ -955,7 +955,7 @@ internal class PageContent(
         }
         c.addView(label("PAKISTAN AIR FORCE", 11.5f, Color.rgb(120, 220, 160), true).apply { letterSpacing = 0.12f })
         val jet = JetView(activity)
-        c.addView(jet, LinearLayout.LayoutParams(-1, dpi(132f)).apply { topMargin = dpi(6f) })
+        c.addView(jet, LinearLayout.LayoutParams(-1, dpi(150f)).apply { topMargin = dpi(6f) })
         c.addView(label("JF-17 Thunder", 24f, Color.WHITE, true))
         fun chip(t: String) = label(t, 12f, Color.WHITE, true).apply {
             setPadding(dpi(10f), dpi(5f), dpi(10f), dpi(5f))
@@ -2867,10 +2867,97 @@ internal class PageContent(
         }
     }
 
+    /** Tiny synthesized sound effects (no audio files): launch whoosh, lock beep, explosion, falling whistle. */
+    private class JetSfx {
+        private val rate = 22050
+        private val tracks = HashMap<String, android.media.AudioTrack>()
+        private var started = false
+
+        private fun ex(x: Float) = Math.exp(x.toDouble()).toFloat()
+        private fun sn(x: Float) = Math.sin(x.toDouble()).toFloat()
+
+        fun prepare() {
+            if (started) return
+            started = true
+            Thread {
+                try {
+                    val tp = 2f * Math.PI.toFloat()
+                    val rng = java.util.Random(7)
+                    var lp1 = 0f
+                    make("launch", 0.9f) { tt ->
+                        val n = rng.nextFloat() * 2f - 1f
+                        lp1 += (0.04f + 0.5f * Math.min(1f, tt / 0.9f)) * (n - lp1)
+                        val env = if (tt < 0.04f) tt / 0.04f else ex(-(tt - 0.04f) * 2.2f)
+                        (lp1 * 2.4f + sn(tp * 70f * tt) * 0.25f) * env
+                    }
+                    make("beep", 0.12f) { tt ->
+                        val env = Math.min(1f, tt / 0.005f) * Math.min(1f, (0.12f - tt) / 0.02f)
+                        sn(tp * 1500f * tt) * env * 0.5f
+                    }
+                    var lp2 = 0f
+                    make("boom", 1.6f) { tt ->
+                        val n = rng.nextFloat() * 2f - 1f
+                        lp2 += 0.035f * (n - lp2)
+                        val env = ex(-tt * 2.6f)
+                        (lp2 * 5f + sn(tp * 48f * tt) * 0.7f * ex(-tt * 2f)) * env + (if (tt < 0.005f) n * 0.6f else 0f)
+                    }
+                    var ph = 0f
+                    make("whistle", 1.2f) { tt ->
+                        val f = 1100f - 800f * (tt / 1.2f)
+                        ph += tp * f / rate
+                        sn(ph) * 0.22f * (1f - tt / 1.2f)
+                    }
+                } catch (_: Throwable) {}
+            }.start()
+        }
+
+        private fun make(name: String, secs: Float, gen: (Float) -> Float) {
+            val n = (rate * secs).toInt()
+            val a = ShortArray(n)
+            for (i in 0 until n) {
+                val v = Math.max(-1f, Math.min(1f, gen(i / rate.toFloat())))
+                a[i] = (v * 29000f).toInt().toShort()
+            }
+            val tr = android.media.AudioTrack.Builder()
+                .setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_GAME)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                .setAudioFormat(
+                    android.media.AudioFormat.Builder()
+                        .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(rate)
+                        .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(n * 2)
+                .setTransferMode(android.media.AudioTrack.MODE_STATIC)
+                .build()
+            tr.write(a, 0, n)
+            synchronized(tracks) { tracks[name] = tr }
+        }
+
+        fun play(name: String) {
+            val tr = synchronized(tracks) { tracks[name] } ?: return
+            try { tr.stop(); tr.reloadStaticData(); tr.play() } catch (_: Throwable) {}
+        }
+
+        fun release() {
+            synchronized(tracks) {
+                for (tr in tracks.values) { try { tr.release() } catch (_: Throwable) {} }
+                tracks.clear()
+            }
+            started = false
+        }
+    }
+
     /**
      * Side-view JF-17 Thunder in a sky (sun glow, mountains, parallax clouds, speed streaks) with a green HUD.
-     * A Rafale flies ahead. Tap = afterburner + PL-5 launch: the missile locks on, hits, the Rafale explodes and
-     * tumbles down trailing smoke; a new one flies in a moment later and the missile reloads.
+     * A J-10C wingman flies behind, a Rafale ahead. Tap = afterburner + launch, alternating J-10C (PL-15) and
+     * JF-17 (PL-5): lock tone, missile, slow-mo impact, screen shake, explosion, the Rafale tumbles down; a new one
+     * flies in and the missile reloads. Target details on the HUD, synthesized sound with an on/off icon (top right).
      */
     private class JetView(context: Context) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -2901,6 +2988,20 @@ internal class PageContent(
         private var hx = 0f
         private var hy = 0f
         private var captured = false
+        private val j10Body = Path()
+        private val j10Canopy = Path()
+        private val j10Wing = Path()
+        private val j10Canard = Path()
+        private val j10Intake = Path()
+        private var shooter = 0   // 0 = JF-17 (PL-5), 1 = J-10C (PL-15)
+        private var nextShot = 1
+        private var soundOn = false
+        private val sfx = JetSfx()
+        private var sL = 0f
+        private var sT = 0f
+        private var sR = 0f
+        private var sB = 0f
+        private var downOnIcon = false
         private val cloudX = floatArrayOf(0.10f, 0.45f, 0.80f, 0.30f, 0.65f)
         private val cloudY = floatArrayOf(0.22f, 0.60f, 0.36f, 0.78f, 0.12f)
         private val cloudS = floatArrayOf(1.0f, 1.4f, 0.8f, 1.1f, 0.7f)
@@ -2957,12 +3058,65 @@ internal class PageContent(
             rWing.moveTo(72f, 23f); rWing.lineTo(44f, 22.6f); rWing.lineTo(12f, 27.6f); rWing.lineTo(38f, 27.8f); rWing.close()
             rCanard.moveTo(78f, 18f); rCanard.lineTo(69f, 13.6f); rCanard.lineTo(73f, 18.6f); rCanard.close()
             rIntake.moveTo(60f, 19.5f); rIntake.lineTo(70f, 19f); rIntake.lineTo(72f, 22f); rIntake.lineTo(70f, 26.6f); rIntake.lineTo(60.5f, 26.8f); rIntake.close()
+
+            // ---- J-10C: delta wing + canards, chin intake ----
+            j10Body.moveTo(100f, 21f)
+            j10Body.quadTo(96f, 19f, 90f, 18.2f)
+            j10Body.lineTo(80.5f, 16.6f)
+            j10Body.lineTo(62f, 15.5f)
+            j10Body.lineTo(40f, 15f)
+            j10Body.lineTo(30f, 14.8f)
+            j10Body.lineTo(25f, 4f)
+            j10Body.lineTo(19f, 3f)
+            j10Body.lineTo(16.5f, 15f)
+            j10Body.lineTo(8f, 16f)
+            j10Body.lineTo(3f, 17.4f)
+            j10Body.lineTo(3f, 23.2f)
+            j10Body.lineTo(9f, 24f)
+            j10Body.lineTo(30f, 25f)
+            j10Body.lineTo(55f, 27f)
+            j10Body.lineTo(70f, 28.4f)
+            j10Body.lineTo(80f, 27f)
+            j10Body.lineTo(92f, 23.4f)
+            j10Body.close()
+            j10Canopy.moveTo(80.5f, 16.6f); j10Canopy.quadTo(76f, 11.4f, 68f, 11.6f); j10Canopy.quadTo(62f, 11.9f, 59f, 15.6f); j10Canopy.close()
+            j10Wing.moveTo(70f, 23f); j10Wing.lineTo(40f, 22.6f); j10Wing.lineTo(8f, 28.6f); j10Wing.lineTo(38f, 28.9f); j10Wing.close()
+            j10Canard.moveTo(82f, 19f); j10Canard.lineTo(74f, 14.4f); j10Canard.lineTo(78f, 19.6f); j10Canard.close()
+            j10Intake.moveTo(62f, 22.5f); j10Intake.lineTo(76f, 22f); j10Intake.lineTo(80f, 25f); j10Intake.lineTo(78f, 28f); j10Intake.lineTo(63f, 28.2f); j10Intake.close()
+            soundOn = try { context.getSharedPreferences("jet_sfx", Context.MODE_PRIVATE).getBoolean("on", false) } catch (_: Throwable) { false }
+        }
+
+        private fun play(n: String) { if (soundOn) sfx.play(n) }
+
+        private fun toggleSound() {
+            soundOn = !soundOn
+            try { context.getSharedPreferences("jet_sfx", Context.MODE_PRIVATE).edit().putBoolean("on", soundOn).apply() } catch (_: Throwable) {}
+            if (soundOn) { sfx.prepare(); postDelayed({ play("beep") }, 400L) }
+            invalidate()
+        }
+
+        override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+            val d = resources.displayMetrics.density
+            if (height < 80f * d) return false
+            val inside = e.x >= sL && e.x <= sR && e.y >= sT && e.y <= sB
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { downOnIcon = inside; return inside }
+                android.view.MotionEvent.ACTION_UP -> { if (downOnIcon) { downOnIcon = false; toggleSound(); return true } }
+                android.view.MotionEvent.ACTION_CANCEL -> downOnIcon = false
+            }
+            return downOnIcon
         }
 
         /** Tap: afterburner, and fire if the missile is on the rail. */
         fun surge() {
             boost = 1f
-            if (state == 0) { state = 1; t = 0f }
+            if (state == 0) {
+                shooter = nextShot
+                nextShot = 1 - nextShot
+                state = 1
+                t = 0f
+                play("launch"); play("beep")
+            }
         }
 
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
@@ -2982,18 +3136,20 @@ internal class PageContent(
             super.onAttachedToWindow()
             anim?.cancel()
             lastNs = 0L
+            if (soundOn) sfx.prepare()
             anim = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 1000
                 repeatCount = ValueAnimator.INFINITE
                 interpolator = android.view.animation.LinearInterpolator()
                 addUpdateListener {
                     val now = System.nanoTime()
-                    val dt = if (lastNs == 0L) 1f else Math.min(3f, (now - lastNs) / 16666667f)
+                    val sd = if (state == 1 && t > 30f) 0.35f else if (state == 2 && t < 12f) 0.5f else 1f // slow-mo at impact
+                    val dt = (if (lastNs == 0L) 1f else Math.min(3f, (now - lastNs) / 16666667f)) * sd
                     lastNs = now
                     phase += (0.0035f + boost * 0.02f) * dt
                     boost = Math.max(0f, boost - 0.014f * dt)
                     when (state) {
-                        1 -> { t += dt; if (t >= 40f) { state = 2; t = 0f } }
+                        1 -> { t += dt; if (t >= 40f) { state = 2; t = 0f; play("boom"); play("whistle") } }
                         2 -> { t += dt; if (t >= 90f) { state = 3; t = 0f } }
                         3 -> { t += dt; if (t >= 70f) { state = 0; t = 0f } }
                     }
@@ -3006,6 +3162,7 @@ internal class PageContent(
         override fun onDetachedFromWindow() {
             anim?.cancel()
             anim = null
+            sfx.release()
             super.onDetachedFromWindow()
         }
 
@@ -3032,6 +3189,73 @@ internal class PageContent(
             tmp.moveTo(45.5f, 31f); tmp.lineTo(44f, 29.8f); tmp.lineTo(48f, 31f); tmp.close()
             tmp.moveTo(45.5f, 33.4f); tmp.lineTo(44f, 34.6f); tmp.lineTo(48f, 33.4f); tmp.close()
             c.drawPath(tmp, paint)
+        }
+
+        /** PL-15 in J-10C units (centre 34, 30.15, tail 7, nose 58). */
+        private fun drawPL15(c: Canvas) {
+            paint.style = Paint.Style.FILL
+            paint.shader = lin(0f, 29.3f, 0f, 31f, Color.rgb(246, 248, 250), Color.rgb(158, 168, 182))
+            rect.set(10f, 29.3f, 50f, 31f)
+            c.drawRoundRect(rect, 0.8f, 0.8f, paint)
+            paint.shader = null
+            tmp.reset()
+            tmp.moveTo(50f, 29.3f); tmp.lineTo(58f, 30.15f); tmp.lineTo(50f, 31f); tmp.close()
+            paint.color = Color.rgb(58, 64, 76)
+            c.drawPath(tmp, paint)
+            paint.color = Color.rgb(200, 50, 44)
+            c.drawRect(44f, 29.3f, 45.4f, 31f, paint)
+            paint.color = Color.rgb(96, 106, 122)
+            tmp.reset()
+            tmp.moveTo(10.5f, 29.3f); tmp.lineTo(7f, 27.3f); tmp.lineTo(16f, 29.3f); tmp.close()
+            tmp.moveTo(10.5f, 31f); tmp.lineTo(7f, 33f); tmp.lineTo(16f, 31f); tmp.close()
+            tmp.moveTo(38f, 29.3f); tmp.lineTo(36.5f, 28f); tmp.lineTo(42f, 29.3f); tmp.close()
+            tmp.moveTo(38f, 31f); tmp.lineTo(36.5f, 32.3f); tmp.lineTo(42f, 31f); tmp.close()
+            c.drawPath(tmp, paint)
+        }
+
+        /** J-10C of [len] px centred at x,y; [missile] = PL-15 still on the rail. */
+        private fun drawJ10(c: Canvas, x: Float, y: Float, len: Float, rot: Float, missile: Boolean) {
+            val s = len / 100f
+            c.save()
+            c.translate(x, y)
+            c.rotate(rot)
+            c.scale(s, s)
+            c.translate(-50f, -19f)
+            paint.style = Paint.Style.FILL
+            val fl = 10f + 3f * Math.sin(phase * 600.0).toFloat() + 8f * boost
+            paint.shader = lin(3f, 0f, 3f - fl, 0f, Color.rgb(255, 196, 96), Color.argb(0, 255, 90, 0))
+            rect.set(3f - fl, 19.4f, 4f, 21.8f)
+            c.drawOval(rect, paint)
+            paint.shader = lin(0f, 3f, 0f, 28f, Color.rgb(212, 220, 230), Color.rgb(104, 118, 138))
+            c.drawPath(j10Body, paint)
+            paint.shader = lin(0f, 22.6f, 0f, 28.9f, Color.rgb(190, 200, 214), Color.rgb(100, 114, 134))
+            c.drawPath(j10Wing, paint)
+            paint.shader = null
+            paint.color = Color.rgb(150, 162, 178)
+            c.drawPath(j10Canard, paint)
+            paint.color = Color.argb(215, 16, 22, 34)
+            c.drawPath(j10Intake, paint)
+            paint.shader = lin(0f, 11.6f, 0f, 16.6f, Color.rgb(250, 214, 150), Color.rgb(48, 60, 90))
+            c.drawPath(j10Canopy, paint)
+            paint.shader = null
+            paint.color = Color.rgb(27, 138, 75)
+            c.drawCircle(50f, 19.8f, 2.2f, paint)
+            paint.color = Color.WHITE
+            c.drawCircle(50f, 19.8f, 0.9f, paint)
+            paint.color = Color.rgb(27, 138, 75)
+            c.drawRect(20f, 6f, 22.4f, 12f, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 0.6f
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.color = Color.argb(130, 20, 30, 42)
+            c.drawPath(j10Body, paint)
+            paint.style = Paint.Style.FILL
+            if (missile) {
+                paint.color = Color.rgb(52, 58, 68)
+                c.drawRect(28f, 28.5f, 34f, 29.4f, paint)
+                drawPL15(c)
+            }
+            c.restore()
         }
 
         /** Rafale of [len] px centred at x,y; [dark] = burnt wreck. */
@@ -3089,12 +3313,17 @@ internal class PageContent(
             val d = resources.displayMetrics.density
             c.save()
             c.clipPath(skyPath)
+            c.save() // scene layer (screen shake on impact)
+            if (state == 2 && t < 26f) {
+                val k = (1f - t / 26f) * 5f * d
+                c.translate(Math.sin(t * 2.3).toFloat() * k, Math.cos(t * 3.1).toFloat() * k)
+            }
             // sky + sun glow
             paint.style = Paint.Style.FILL
             paint.shader = skyShader
-            c.drawRect(0f, 0f, w, h, paint)
+            c.drawRect(-10f * d, -10f * d, w + 10f * d, h + 10f * d, paint)
             paint.shader = android.graphics.RadialGradient(w * 0.14f, h * 0.3f, h * 0.55f, Color.argb(120, 255, 236, 190), Color.argb(0, 255, 236, 190), android.graphics.Shader.TileMode.CLAMP)
-            c.drawRect(0f, 0f, w, h, paint)
+            c.drawRect(-10f * d, -10f * d, w + 10f * d, h + 10f * d, paint)
             paint.shader = null
             // distant mountains (two layers, slow parallax)
             for (layer in 0..1) {
@@ -3161,6 +3390,12 @@ internal class PageContent(
             if (state != 2) { rx = rax; ry = rBaseY; captured = false }
             val rRot = Math.sin(wave * 1.3 + 2.0).toFloat() * 1.5f - 1f
             if (state != 2) drawRafale(c, rx, ry, rl, rRot, false, true)
+            // ---- J-10C wingman (behind, lower left) ----
+            val jl = len * 0.42f
+            val jx = w * 0.2f
+            val jy = h * 0.74f + Math.sin(wave * 0.9 + 1.0).toFloat() * h * 0.015f
+            val jRot = Math.sin(wave * 1.1 + 0.5).toFloat() * 1.2f - 1f
+            drawJ10(c, jx, jy, jl, jRot, !(state in 1..2 && shooter == 1))
 
             // ---- JF-17 ----
             c.save()
@@ -3292,43 +3527,72 @@ internal class PageContent(
             paint.color = Color.rgb(52, 58, 68)
             rect.set(27f, 29.5f, 45f, 30.9f)
             c.drawRoundRect(rect, 0.5f, 0.5f, paint)
-            if (state == 0 || state == 3) drawMissile(c)
+            if (state == 0 || state == 3 || shooter != 0) drawMissile(c)
             c.restore() // end jet transform
 
             // ---- missile in flight (screen space) ----
             if (state == 1) {
-                val rp = Math.toRadians(pitch.toDouble())
-                val lx = (37f - 50f) * sc
-                val ly = (32.2f - 19f) * sc
-                val sx = cx + (lx * Math.cos(rp) - ly * Math.sin(rp)).toFloat()
-                val sy = cy + (lx * Math.sin(rp) + ly * Math.cos(rp)).toFloat()
+                var sx = 0f
+                var sy = 0f
+                if (shooter == 0) {
+                    val rp = Math.toRadians(pitch.toDouble())
+                    val lx = (37f - 50f) * sc
+                    val ly = (32.2f - 19f) * sc
+                    sx = cx + (lx * Math.cos(rp) - ly * Math.sin(rp)).toFloat()
+                    sy = cy + (lx * Math.sin(rp) + ly * Math.cos(rp)).toFloat()
+                } else {
+                    sx = jx + (34f - 50f) * (jl / 100f)
+                    sy = jy + (30.15f - 19f) * (jl / 100f)
+                }
                 val tx = rx
                 val ty = ry
+                val arc = if (shooter == 0) 0.08f else 0.12f
                 fun mx(u: Float): Float { val e = u * u * 0.8f + u * 0.2f; return sx + (tx - sx) * e }
-                fun my(u: Float): Float { val e = u * u * 0.8f + u * 0.2f; return sy + (ty - sy) * e - Math.sin(Math.PI * u).toFloat() * h * 0.08f }
+                fun my(u: Float): Float { val e = u * u * 0.8f + u * 0.2f; return sy + (ty - sy) * e - Math.sin(Math.PI * u).toFloat() * h * arc }
                 val u = (t / 40f).coerceIn(0f, 1f)
-                for (k in 1..14) {
-                    val uu = u - k * 0.025f
+                val tn = if (shooter == 0) 14 else 20
+                for (k in 1..tn) {
+                    val uu = u - k * 0.022f
                     if (uu < 0f) break
-                    paint.color = Color.argb((180 * (1f - k / 15f)).toInt(), 255, 255, 255)
-                    c.drawCircle(mx(uu), my(uu), Math.max(0.6f, 2.6f - k * 0.14f) * d, paint)
+                    paint.color = Color.argb((190 * (1f - k / (tn + 1f))).toInt(), 255, 255, 255)
+                    c.drawCircle(mx(uu), my(uu), Math.max(0.6f, 2.8f - k * 0.12f) * d, paint)
                 }
                 val px = mx(u)
                 val py = my(u)
                 val u2 = Math.min(1f, u + 0.02f)
                 val ang = (Math.atan2((my(u2) - py).toDouble(), (mx(u2) - px).toDouble()) * 180.0 / Math.PI).toFloat()
-                val ms = sc * 0.8f
-                c.save()
-                c.translate(px, py)
-                c.rotate(ang)
-                c.scale(ms, ms)
-                c.translate(-37f, -32.2f)
-                paint.shader = lin(24f, 0f, 12f, 0f, Color.rgb(255, 205, 90), Color.argb(0, 255, 90, 0))
-                rect.set(12f, 31.2f, 25f, 33.2f)
-                c.drawOval(rect, paint)
-                paint.shader = null
-                drawMissile(c)
-                c.restore()
+                if (shooter == 0) {
+                    val ms = sc * 0.8f
+                    c.save()
+                    c.translate(px, py)
+                    c.rotate(ang)
+                    c.scale(ms, ms)
+                    c.translate(-37f, -32.2f)
+                    paint.shader = lin(24f, 0f, 12f, 0f, Color.rgb(255, 205, 90), Color.argb(0, 255, 90, 0))
+                    rect.set(12f, 31.2f, 25f, 33.2f)
+                    c.drawOval(rect, paint)
+                    paint.shader = null
+                    drawMissile(c)
+                    c.restore()
+                } else {
+                    val ms = (jl / 100f) * 1.15f
+                    c.save()
+                    c.translate(px, py)
+                    c.rotate(ang)
+                    c.scale(ms, ms)
+                    c.translate(-34f, -30.15f)
+                    paint.shader = lin(10f, 0f, -6f, 0f, Color.rgb(255, 210, 100), Color.argb(0, 255, 90, 0))
+                    rect.set(-6f, 29.2f, 11f, 31.1f)
+                    c.drawOval(rect, paint)
+                    paint.shader = null
+                    drawPL15(c)
+                    c.restore()
+                }
+                // launch flash at the rail
+                if (t < 5f) {
+                    paint.color = Color.argb((230 * (1f - t / 5f)).toInt(), 255, 230, 150)
+                    c.drawCircle(sx, sy, (4f + t * 2f) * d, paint)
+                }
             }
 
             // ---- explosion and falling wreck ----
@@ -3366,6 +3630,25 @@ internal class PageContent(
                     paint.style = Paint.Style.FILL
                 }
             }
+
+            c.restore() // end scene layer
+            // impact flash
+            if (state == 2 && t < 5f) {
+                paint.color = Color.argb((200 * (1f - t / 5f)).toInt(), 255, 255, 255)
+                c.drawRect(0f, 0f, w, h, paint)
+            }
+            // cinematic vignette + letterbox bars
+            paint.shader = android.graphics.RadialGradient(
+                w * 0.5f, h * 0.5f, w * 0.62f,
+                intArrayOf(Color.argb(0, 0, 0, 0), Color.argb(0, 0, 0, 0), Color.argb(130, 0, 0, 0)),
+                floatArrayOf(0f, 0.55f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            c.drawRect(0f, 0f, w, h, paint)
+            paint.shader = null
+            paint.color = Color.BLACK
+            c.drawRect(0f, 0f, w, 4f * d, paint)
+            c.drawRect(0f, h - 4f * d, w, h, paint)
 
             // ---- HUD ----
             val hc = Color.argb(205, 110, 255, 170)
@@ -3432,19 +3715,68 @@ internal class PageContent(
                 c.drawText("MACH", m + 14f * d, h * 0.5f - 8f * d, paint)
                 paint.textAlign = Paint.Align.RIGHT
                 c.drawText("ALT FT", w - m - 14f * d, h * 0.5f - 8f * d, paint)
+                // target details (top left)
+                paint.textAlign = Paint.Align.LEFT
+                paint.textSize = 7.5f * d
+                val tx0 = m + 20f * d
+                paint.color = hc
+                c.drawText("TGT  RAFALE", tx0, m + 10f * d, paint)
+                paint.color = hcDim
+                val rngKm = when (state) {
+                    1 -> 38f * (1f - (t / 40f).coerceIn(0f, 1f))
+                    else -> 38f + Math.sin(wave * 2.0).toFloat() * 0.6f
+                }
+                val l2 = when (state) {
+                    1 -> String.format(Locale.US, "LOCK  RNG %.1f KM", rngKm)
+                    2 -> "KILL CONFIRMED"
+                    3 -> "NEW CONTACT"
+                    else -> String.format(Locale.US, "RNG %.1f KM", rngKm)
+                }
+                c.drawText(l2, tx0, m + 19f * d, paint)
+                c.drawText(if (state == 2) "SPD 0  FALLING" else "SPD M1.4  ALT 31K", tx0, m + 28f * d, paint)
+                paint.textAlign = Paint.Align.CENTER
+                paint.textSize = 7f * d
+                paint.color = hcDim
+                c.drawText("J-10C", jx, jy + 17f * d, paint)
                 paint.textAlign = Paint.Align.CENTER
                 paint.textSize = 8.5f * d
                 paint.color = hc
                 c.drawText("HDG 270", w * 0.5f, m + 8f * d, paint)
                 val blink = ((phase * 90f).toInt() % 2) == 0
+                val who = if (state == 0) (if (nextShot == 1) "J-10C" else "JF-17") else (if (shooter == 1) "J-10C" else "JF-17")
+                val fox = if (shooter == 1) "FOX-3" else "FOX-2"
                 when (state) {
-                    0 -> { paint.color = hcDim; c.drawText("PL-5 RDY  TAP TO FIRE", w * 0.5f, h - m - 1f * d, paint) }
-                    1 -> if (blink) c.drawText("FOX-2  AWAY", w * 0.5f, h - m - 1f * d, paint)
+                    0 -> { paint.color = hcDim; c.drawText(who + " RDY  TAP TO FIRE", w * 0.5f, h - m - 1f * d, paint) }
+                    1 -> if (blink) c.drawText(who + "  " + fox + " AWAY", w * 0.5f, h - m - 1f * d, paint)
                     2 -> if (blink) { paint.color = Color.rgb(255, 210, 90); c.drawText("SPLASH ONE RAFALE", w * 0.5f, h - m - 1f * d, paint) }
                     else -> { paint.color = hcDim; c.drawText("RELOADING", w * 0.5f, h - m - 1f * d, paint) }
                 }
                 paint.textAlign = Paint.Align.LEFT
                 paint.typeface = Typeface.DEFAULT
+                // sound on/off icon (top right)
+                val ix = w - 36f * d
+                val iy = m + 6f * d
+                sL = ix - 16f * d; sR = ix + 16f * d; sT = 0f; sB = iy + 16f * d
+                paint.style = Paint.Style.FILL
+                paint.color = if (soundOn) hc else hcDim
+                rect.set(ix - 7f * d, iy - 2.5f * d, ix - 3.5f * d, iy + 2.5f * d)
+                c.drawRect(rect, paint)
+                tmp.reset()
+                tmp.moveTo(ix - 3.5f * d, iy - 2.5f * d); tmp.lineTo(ix + 1f * d, iy - 6f * d)
+                tmp.lineTo(ix + 1f * d, iy + 6f * d); tmp.lineTo(ix - 3.5f * d, iy + 2.5f * d); tmp.close()
+                c.drawPath(tmp, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1.1f * d
+                if (soundOn) {
+                    rect.set(ix - 2f * d, iy - 4f * d, ix + 4f * d, iy + 4f * d)
+                    c.drawArc(rect, -50f, 100f, false, paint)
+                    rect.set(ix - 3f * d, iy - 8f * d, ix + 8f * d, iy + 8f * d)
+                    c.drawArc(rect, -50f, 100f, false, paint)
+                } else {
+                    c.drawLine(ix + 3f * d, iy - 3.5f * d, ix + 9f * d, iy + 3.5f * d, paint)
+                    c.drawLine(ix + 9f * d, iy - 3.5f * d, ix + 3f * d, iy + 3.5f * d, paint)
+                }
+                paint.style = Paint.Style.FILL
             }
             paint.style = Paint.Style.FILL
             paint.shader = null
