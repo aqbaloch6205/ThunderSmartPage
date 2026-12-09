@@ -194,6 +194,7 @@ internal class PageContent(
     // the "Add widget" sheet shown in its own window over the home screen (home edit bar -> Widgets)
     private var pickerHost: FrameLayout? = null
     private var pickerState: ((Int) -> Unit)? = null
+    private var pickerAdd: ((ComponentName, android.os.UserHandle?) -> Boolean)? = null
     private var revealAnim: ValueAnimator? = null
     private var revealF = 1f
     private var firstMatch: AppEntry? = null
@@ -231,7 +232,7 @@ internal class PageContent(
     }
 
     /** Home edit bar -> Widgets: the same "Add widget" sheet, in a window of its own over the home screen. [state] gets 2 when it is gone. */
-    fun openPickerOverHome(state: (Int) -> Unit) {
+    fun openPickerOverHome(state: (Int) -> Unit, add: (ComponentName, android.os.UserHandle?) -> Boolean) {
         if (pickerHost != null || sheetOverlay != null || searching) { state(2); return }
         val host = object : FrameLayout(activity) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -247,6 +248,7 @@ internal class PageContent(
         if (!addSearchWindow(host)) { state(2); return }
         pickerHost = host
         pickerState = state
+        pickerAdd = add
         GlassLog.d("smart page: widget picker opened over home")
         showAddSheet()
         if (sheetOverlay == null) endPicker()
@@ -266,6 +268,7 @@ internal class PageContent(
         removeSearchWindow(host)
         val st = pickerState
         pickerState = null
+        pickerAdd = null
         st?.invoke(2)
     }
 
@@ -2081,7 +2084,7 @@ internal class PageContent(
             LinearLayout.LayoutParams(dpi(36f), dpi(4f)).apply { gravity = Gravity.CENTER_HORIZONTAL }
         )
         sheet.addView(label("Add widget", 22f, primary, true), lp().apply { topMargin = dpi(16f); marginStart = dpi(4f) })
-        sheet.addView(label(if (overHome) "Tap a widget to add it" else "Tap to add, or hold a widget and drag it onto your page", 13.5f, secondary), lp().apply { topMargin = dpi(2f); marginStart = dpi(4f); bottomMargin = dpi(12f) })
+        sheet.addView(label(if (overHome) "Android widgets go on your home screen, Thunder widgets on the Smart page" else "Tap to add, or hold a widget and drag it onto your page", 13.5f, secondary), lp().apply { topMargin = dpi(2f); marginStart = dpi(4f); bottomMargin = dpi(12f) })
 
         val tileBg = if (night) Color.argb(46, 255, 255, 255) else Color.argb(150, 255, 255, 255)
         val grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -2412,6 +2415,16 @@ internal class PageContent(
 
     /** Binds a new widget id to [info], puts it at the end of the page and opens its setup screen if it needs one. */
     private fun addAndroidWidget(info: AppWidgetProviderInfo, at: Int = -1) {
+        if (pickerHost != null) {
+            // over home: the LAUNCHER places and hosts the widget (current home page, else the page with room, else a new page)
+            if (sheetOverlay == null) return // a second tap while the sheet is already closing
+            val send = pickerAdd
+            if (send != null && send(info.provider, info.profile)) {
+                closeAddSheet()
+                return
+            }
+            // the launcher could not be reached: keep the widget on the smart page instead of losing the tap
+        }
         val host = awHost ?: return
         val id = try { host.allocateAppWidgetId() } catch (_: Throwable) { return }
         val bound = try { AppWidgetManager.getInstance(activity).bindAppWidgetIdIfAllowed(id, info.provider) } catch (_: Throwable) { false }
@@ -2433,6 +2446,11 @@ internal class PageContent(
     }
 
     private fun addWidgetFromSheet(id: String, at: Int = -1) {
+        if (pickerHost != null) {
+            if (sheetOverlay == null) return
+            // Thunder widgets are drawn by this app, not Android widgets: the home screen can't host them, they live on the Smart page
+            try { android.widget.Toast.makeText(activity, "Added to the Smart page", android.widget.Toast.LENGTH_SHORT).show() } catch (_: Throwable) { }
+        }
         placeInOrder(id, at)
         closeAddSheet()
         populate(false, id)

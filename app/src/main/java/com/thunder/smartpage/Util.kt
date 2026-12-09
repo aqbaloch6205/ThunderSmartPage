@@ -43,4 +43,5 @@ internal object Proto {
     const val CB_CLOSED = 3
     const val CB_SEARCH = 4   // int: 0 = search is closing (show the home pill again), 2 = search window gone
     const val CB_PICKER = 5   // int: 2 = picker window gone
+    const val CB_PICKER_ADD = 6 // string flattened provider ComponentName, int hasUser, [UserHandle]: put this Android widget on the home screen
 }

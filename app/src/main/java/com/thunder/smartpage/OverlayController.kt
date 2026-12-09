@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.app.Service
 import android.app.WallpaperManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -21,6 +22,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
+import android.os.UserHandle
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import android.view.Display
@@ -216,7 +218,7 @@ internal class OverlayController(private val service: Service) {
             pickerDeath = IBinder.DeathRecipient { main.post { closePicker(false) } }.also { cb?.linkToDeath(it, 0) }
         } catch (_: Throwable) { }
         pickerContent = r.content
-        r.content.openPickerOverHome { state -> onPickerState(state) }
+        r.content.openPickerOverHome({ state -> onPickerState(state) }, { provider, user -> notifyPickerAdd(pickerCb, provider, user) })
     }
 
     fun closePicker(animated: Boolean) {
@@ -237,6 +239,23 @@ internal class OverlayController(private val service: Service) {
     }
 
     fun pingPickerGone(cb: IBinder?) = notifyPicker(cb, 2)
+
+    /** An Android widget was chosen over home: the launcher places it on its own pages. False if it could not be told. */
+    private fun notifyPickerAdd(cb: IBinder?, provider: ComponentName, user: UserHandle?): Boolean {
+        cb ?: return false
+        val data = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(Proto.CB_DESCRIPTOR)
+            data.writeString(provider.flattenToString())
+            if (user != null) { data.writeInt(1); data.writeParcelable(user, 0) } else data.writeInt(0)
+            cb.transact(Proto.CB_PICKER_ADD, data, null, IBinder.FLAG_ONEWAY)
+            true
+        } catch (_: Throwable) {
+            false
+        } finally {
+            data.recycle()
+        }
+    }
 
     private fun notifyPicker(cb: IBinder?, state: Int) {
         cb ?: return
