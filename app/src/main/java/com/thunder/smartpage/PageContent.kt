@@ -3265,6 +3265,24 @@ internal class PageContent(
         private var nextShot = 1
         private var soundOn = true
         private val sfx = JetSfx()
+        // per-engagement variation (re-rolled on every tap)
+        private val vr = java.util.Random()
+        private var mvDir = 1f          // +1 dive, -1 climb during the break
+        private var rollDir = 1f
+        private var rollN = 1f          // 1 = 360, 2 = fast double roll
+        private var evAmp = 0.06f
+        private var camStyle = 0
+        private var camSign = 1f
+        private var wreckVx = 0.9f
+        private var wreckG = 0.03f
+        private var wreckSpin = 3.2f
+        private var bulge = 0.05f
+        private var arcMul = 1f
+        private var jinkAmp = 0f
+        private var jinkPh = 0f
+        private var jink = 0f
+        private var sRoll = 1f
+        private fun sgn() = if (vr.nextBoolean()) 1f else -1f
         private var idle = 0f                 // scene I: idle time before the auto mission starts the next engagement
         private var engineOn = false
         private var engFrame = 0
@@ -3415,6 +3433,26 @@ internal class PageContent(
 
         /** The chosen Rafale fires first (RWR warning), the JF-17 pops flares, the missile is decoyed, then the JF-17 hits it. */
         private fun startEngage() {
+            // random target among the live Rafales
+            var n = 0
+            for (i in 0..2) if (alive[i]) n++
+            if (n > 0) {
+                var pick = vr.nextInt(n)
+                for (i in 0..2) if (alive[i]) { if (pick == 0) { tg = i; break }; pick-- }
+            }
+            mvDir = sgn()
+            rollDir = sgn()
+            rollN = if (vr.nextInt(4) == 0) 2f else 1f
+            evAmp = 0.04f + vr.nextFloat() * 0.05f
+            camStyle = vr.nextInt(3)
+            camSign = sgn()
+            wreckVx = 0.3f + vr.nextFloat() * 1.4f
+            wreckG = 0.02f + vr.nextFloat() * 0.03f
+            wreckSpin = (2f + vr.nextFloat() * 3f) * sgn()
+            bulge = (0.02f + vr.nextFloat() * 0.08f) * sgn()
+            arcMul = (0.5f + vr.nextFloat()) * sgn()
+            jinkAmp = vr.nextFloat() * 0.05f
+            jinkPh = vr.nextFloat() * 6.28f
             if (!alive[tg]) tg = nextAlive()
             shooter = nextShot
             nextShot = 1 - nextShot
@@ -3510,8 +3548,10 @@ internal class PageContent(
                     lastNs = now
                     phase += (0.0035f + boost * 0.02f) * dt
                     boost = Math.max(0f, boost - 0.014f * dt)
+                    if (state == 1 || state == 5) jink += (jinkAmp * sinf(t * 0.15f + jinkPh) - jink) * Math.min(1f, 0.1f * dt)
+                    else if (state != 2) jink += (0f - jink) * Math.min(1f, 0.05f * dt)
                     when (state) {
-                        0 -> { idle += dt; if (scene == 0 && idle >= 110f) startEngage() }
+                        0 -> { idle += dt }
                         5 -> {
                             val t0 = t
                             t += dt
@@ -3578,6 +3618,9 @@ internal class PageContent(
             for (i in 0..2) icst[i] = 0
             for (i in 0..7) fcl[i] = 0f
             flNext = 0
+            sRoll = sgn()
+            camSign = sgn()
+            for (i in 2 downTo 1) { val j = vr.nextInt(i + 1); val tmpv = ivh[i]; ivh[i] = ivh[j]; ivh[j] = tmpv }
         }
 
         /** Dots (bottom right) to switch scene + sound icon (top right). */
@@ -3663,6 +3706,15 @@ internal class PageContent(
                 if (x > 0f && x < 34f) e = Math.max(e, sinf(3.14159f * x / 34f))
             }
             return e
+        }
+
+        /** Barrel-roll angle (0..2π) during each flare salvo. */
+        private fun evRoll(rt: Float): Float {
+            for (i in 0..2) {
+                val x = rt - (salvoAt[i] - 8f)
+                if (x > 0f && x < 34f) return 6.2832f * sRoll * ease(x / 34f)
+            }
+            return 0f
         }
 
         private fun releaseFlares(x: Float, y: Float, len: Float, k: Float) {
@@ -4110,7 +4162,12 @@ internal class PageContent(
                 val ev = evade01(rt)
                 val jy = jetY(tt, h) + h * 0.04f * ev
                 val bst = 0.35f + (if (tt in 196f..225f) 0.65f else 0f) + 0.5f * ev
+                c.save()
+                c.translate(jx, jy)
+                c.scale(1f, cosf(evRoll(rt)))
+                c.translate(-jx, -jy)
                 drawJF(c, jx, jy, len / 100f, (if (tt > 200f) 4f else -1f) + 10f * ev, bst, tt < 200f, true)
+                c.restore()
                 if (tt in 200f..208f) {
                     paint.color = Color.argb(al(1f - (tt - 200f) / 8f, 230), 255, 230, 150)
                     c.drawCircle(jx + w * 0.05f, jy + h * 0.02f, (5f + (tt - 200f)) * k, paint)
@@ -4269,12 +4326,17 @@ internal class PageContent(
                 tt < 400f -> 1.32f
                 else -> 1.32f - 0.22f * ease((tt - 400f) / 120f)
             }
-            val pvX = w * 0.5f + sinf(tt * 0.01f) * w * 0.01f
-            val pvY = h * 0.62f
+            val evc = evade01(rt)
+            val fol = ease((tt - 70f) / 25f) * (1f - ease((tt - 200f) / 60f))
+            var pvX = lerp(w * 0.5f + sinf(tt * 0.01f) * w * 0.01f, jetX(tt, w), 0.5f * fol)
+            pvX = lerp(pvX, w * vxs[2], 0.75f * ease((tt - 200f) / 80f))
+            val pvY = lerp(h * 0.62f, h * 0.45f, evc * 0.6f)
+            val dutch = sinf(rt * 0.02f) * 1.5f - 5f * evc * camSign + (if (tt in 290f..350f) 3f * (1f - (tt - 290f) / 60f) else 0f)
             c.save()
             if (shakeAmp > 0.3f) c.translate(sinf(tt * 2.3f) * shakeAmp, cosf(tt * 3.1f) * shakeAmp)
             c.translate(pvX, pvY)
-            c.scale(z, z)
+            c.rotate(dutch)
+            c.scale(z + 0.1f * evc, z + 0.1f * evc)
             c.translate(-pvX, -pvY)
             drawS400World(c, w, h, d, k, gy, tt, rt)
             c.restore()
@@ -4812,6 +4874,14 @@ internal class PageContent(
         }
 
         // ---- scene I: incoming missile from the target Rafale, flares, decoyed ----
+        private var camX = 0f
+        private var camY = 0f
+        private var camZ = 1f
+        private var camR = 0f
+        /** Screen position of a scene point under the scene-I camera (so HUD brackets stay on the jets). */
+        private fun camMx(x: Float, y: Float) = camX + camZ * (cosf(camR) * (x - camX) - sinf(camR) * (y - camY))
+        private fun camMy(x: Float, y: Float) = camY + camZ * (sinf(camR) * (x - camX) + cosf(camR) * (y - camY))
+
         private fun flX(i: Int, age: Float, bx: Float, d: Float) = bx - age * (1.5f + 0.25f * i) * d
         private fun flY(i: Int, age: Float, by: Float, d: Float) = by + age * (0.2f + 0.3f * i) * d + age * age * 0.004f * d
 
@@ -4826,7 +4896,7 @@ internal class PageContent(
             val ay = lerp(jy, fy, dv)
             val e = p * (0.45f + 0.55f * p)
             mpx = sx + (ax - sx) * e
-            mpy = sy + (ay - sy) * e + sinf(3.14159f * p) * h * 0.05f
+            mpy = sy + (ay - sy) * e + sinf(3.14159f * p) * h * bulge
         }
 
         override fun onDraw(c: Canvas) {
@@ -4847,6 +4917,28 @@ internal class PageContent(
             if (state == 2 && t < 26f) {
                 val k = (1f - t / 26f) * 5f * d
                 c.translate(Math.sin(t * 2.3).toFloat() * k, Math.cos(t * 3.1).toFloat() * k)
+            }
+            // cinematic camera: slow drift, push-in on the shot, follow + dutch tilt on the break
+            run {
+                val evc = if (state == 5) Math.sin(Math.PI * ((t - 6f) / 46f).coerceIn(0f, 1f)).toFloat() else 0f
+                val ck = when (state) {
+                    1 -> ease(t / 40f)
+                    2 -> 1f - ease(t / 70f)
+                    else -> 0f
+                }
+                val gain = when (camStyle) { 0 -> 0.15f; 1 -> 0.25f; else -> 0.10f }
+                val evZ = when (camStyle) { 0 -> 0.09f; 1 -> 0.02f; else -> 0.28f }
+                val zz = 1.04f + 0.02f * sinf(phase * 40f) + gain * ck + evZ * evc
+                var ppx = lerp(w * 0.5f + sinf(phase * 30f) * w * 0.02f, rx, ck * 0.8f)
+                var ppy = lerp(h * 0.5f, ry, ck * 0.8f)
+                if (camStyle == 1) { ppx = lerp(ppx, rx, evc * 0.5f); ppy = lerp(ppy, ry, evc * 0.5f) }
+                val dut = sinf(phase * 25f) * 1.2f - evc * (if (camStyle == 2) 9f else 5f) * camSign
+                camX = ppx; camY = ppy; camZ = zz
+                camR = dut * 0.017453f
+                c.translate(ppx, ppy)
+                c.rotate(dut)
+                c.scale(zz, zz)
+                c.translate(-ppx, -ppy)
             }
             // sky + sun glow
             paint.style = Paint.Style.FILL
@@ -4906,8 +4998,8 @@ internal class PageContent(
             val cx = w * 0.5f
             val shake = Math.sin(phase * 900.0).toFloat() * boost * 0.8f * d
             val ev = if (state == 5) Math.sin(Math.PI * ((t - 6f) / 46f).coerceIn(0f, 1f)).toFloat() else 0f
-            val cy = h * 0.5f + Math.sin(wave).toFloat() * h * 0.03f + shake + ev * h * 0.06f
-            val pitch = -2f + Math.sin(wave + 1.0).toFloat() * 1.3f + ev * 9f
+            val cy = h * 0.5f + Math.sin(wave).toFloat() * h * 0.03f + shake + ev * mvDir * h * evAmp
+            val pitch = -2f + Math.sin(wave + 1.0).toFloat() * 1.3f + ev * 9f * mvDir
             val rl = len * 0.36f
 
             // ---- three Rafales (slots; a new flight slides in once all are down) ----
@@ -4918,7 +5010,7 @@ internal class PageContent(
                     ax += (1f - u) * (1f - u) * w * 0.4f
                 }
                 txs[i] = ax
-                tys[i] = h * slotY[i] + Math.sin(wave * 1.7 + i * 2.1).toFloat() * h * 0.02f
+                tys[i] = h * slotY[i] + Math.sin(wave * 1.7 + i * 2.1).toFloat() * h * 0.02f + (if (i == tg) jink * h else 0f)
                 tsz[i] = rl * slotS[i]
             }
             if (!alive[tg] && state != 2) tg = nextAlive()
@@ -4937,7 +5029,13 @@ internal class PageContent(
             val jRot = Math.sin(wave * 1.1 + 0.5).toFloat() * 1.2f - 1f
             drawJ10(c, jx, jy, jl, jRot, !(state in 1..2 && shooter == 1))
 
+            val roll = if (state == 5) 6.2832f * rollN * rollDir * ease((t - 6f) / 46f) else 0f
+            c.save()
+            c.translate(cx, cy)
+            c.scale(1f, cosf(roll))
+            c.translate(-cx, -cy)
             drawJF(c, cx, cy, sc, pitch, boost + ev * 0.6f, state == 0 || state == 3 || state == 5 || shooter != 0, true)
+            c.restore()
 
             // ---- enemy shot: the target Rafale fires, the JF-17 pops flares, the missile is decoyed ----
             if (state == 5) {
@@ -5030,7 +5128,7 @@ internal class PageContent(
                 }
                 val tx = rx
                 val ty = ry
-                val arc = if (shooter == 0) 0.08f else 0.12f
+                val arc = (if (shooter == 0) 0.08f else 0.12f) * arcMul
                 fun mx(u: Float): Float { val e = u * u * 0.8f + u * 0.2f; return sx + (tx - sx) * e }
                 fun my(u: Float): Float { val e = u * u * 0.8f + u * 0.2f; return sy + (ty - sy) * e - Math.sin(Math.PI * u).toFloat() * h * arc }
                 val u = (t / 40f).coerceIn(0f, 1f)
@@ -5083,15 +5181,15 @@ internal class PageContent(
             if (state == 2) {
                 if (!captured) { hx = rx; hy = ry; captured = true }
                 // wreck tumbles down trailing black smoke and fire
-                val wx = hx + t * 0.9f * d
-                val wy = hy + t * t * 0.03f * d
+                val wx = hx + t * wreckVx * d
+                val wy = hy + t * t * wreckG * d
                 for (k in 1..10) {
                     val tt = t - k * 2.5f
                     if (tt < 0f) break
                     paint.color = Color.argb((150 * (1f - k / 11f)).toInt(), 40, 40, 44)
-                    c.drawCircle(hx + tt * 0.9f * d, hy + tt * tt * 0.03f * d, (4f + k * 0.6f) * d, paint)
+                    c.drawCircle(hx + tt * wreckVx * d, hy + tt * tt * wreckG * d, (4f + k * 0.6f) * d, paint)
                 }
-                drawRafale(c, wx, wy, tsz[tg], t * 3.2f, true, false)
+                drawRafale(c, wx, wy, tsz[tg], t * wreckSpin, true, false)
                 paint.color = Color.argb(210, 255, 140, 40)
                 c.drawCircle(wx, wy, (3f + 1.5f * Math.sin(phase * 800.0).toFloat()) * d, paint)
                 // blast
@@ -5157,12 +5255,13 @@ internal class PageContent(
             c.drawLine(w - m, m, w - m - b, m, paint); c.drawLine(w - m, m, w - m, m + b, paint)
             c.drawLine(m, h - m, m + b, h - m, paint); c.drawLine(m, h - m, m, h - m - b, paint)
             c.drawLine(w - m, h - m, w - m - b, h - m, paint); c.drawLine(w - m, h - m, w - m, h - m - b, paint)
-            val fx = cx + len * 0.5f + 14f * d
+            val fx = camMx(cx + len * 0.5f + 14f * d, cy)
+            val fyy = camMy(cx + len * 0.5f + 14f * d, cy)
             paint.strokeWidth = 1.1f * d
-            c.drawCircle(fx, cy, 4.5f * d, paint)
-            c.drawLine(fx - 10f * d, cy, fx - 4.5f * d, cy, paint)
-            c.drawLine(fx + 4.5f * d, cy, fx + 10f * d, cy, paint)
-            c.drawLine(fx, cy - 4.5f * d, fx, cy - 8f * d, paint)
+            c.drawCircle(fx, fyy, 4.5f * d, paint)
+            c.drawLine(fx - 10f * d, fyy, fx - 4.5f * d, fyy, paint)
+            c.drawLine(fx + 4.5f * d, fyy, fx + 10f * d, fyy, paint)
+            c.drawLine(fx, fyy - 4.5f * d, fx, fyy - 8f * d, paint)
 
             if (h > 80f * d) {
                 // target brackets (current target bright, the others dim)
@@ -5172,11 +5271,11 @@ internal class PageContent(
                     if (state == 3) continue
                     paint.color = if (cur && state == 1 && ((phase * 120f).toInt() % 2 == 0)) Color.rgb(255, 90, 80) else if (cur) hc else hcDim
                     paint.strokeWidth = (if (cur) 1.2f else 0.8f) * d
-                    val bx = tsz[i] * 0.5f + 5f * d
-                    val by = 11f * d
+                    val bx = (tsz[i] * 0.5f + 5f * d) * camZ
+                    val by = 11f * d * camZ
                     val k = (if (cur) 5f else 3.5f) * d
-                    val x0 = txs[i]
-                    val y0 = tys[i]
+                    val x0 = camMx(txs[i], tys[i])
+                    val y0 = camMy(txs[i], tys[i])
                     c.drawLine(x0 - bx, y0 - by, x0 - bx + k, y0 - by, paint); c.drawLine(x0 - bx, y0 - by, x0 - bx, y0 - by + k, paint)
                     c.drawLine(x0 + bx, y0 - by, x0 + bx - k, y0 - by, paint); c.drawLine(x0 + bx, y0 - by, x0 + bx, y0 - by + k, paint)
                     c.drawLine(x0 - bx, y0 + by, x0 - bx + k, y0 + by, paint); c.drawLine(x0 - bx, y0 + by, x0 - bx, y0 + by - k, paint)
