@@ -1440,7 +1440,7 @@ internal class PageContent(
             sv.layoutParams = lpv
             sv.scrollTo(0, 0)
         }
-        for ((i, name) in listOf("Page widgets", "Android widgets").withIndex()) {
+        for ((i, name) in listOf("Thunder widgets", "Android widgets").withIndex()) {
             val c = label(name, 14f, primary, true).apply {
                 gravity = Gravity.CENTER
                 isClickable = true
@@ -1544,6 +1544,50 @@ internal class PageContent(
         emptyList()
     }
 
+    /**
+     * Frame around an Android widget. A list inside the widget (messages, tasks...) scrolls under the finger instead of the page:
+     * the page lets go while the list under the finger can still move that way, and takes over again at its end or on a sideways swipe.
+     */
+    private inner class WidgetBox : FrameLayout(activity) {
+        private var target: View? = null
+        private var downX = 0f
+        private var downY = 0f
+        private var lastY = 0f
+        private val slop = ViewConfiguration.get(activity).scaledTouchSlop
+
+        private fun scrollableAt(v: View, x: Int, y: Int): View? {
+            if (v.visibility != View.VISIBLE) return null
+            val loc = IntArray(2)
+            v.getLocationOnScreen(loc)
+            if (x < loc[0] || x > loc[0] + v.width || y < loc[1] || y > loc[1] + v.height) return null
+            if (v is ViewGroup) for (i in v.childCount - 1 downTo 0) scrollableAt(v.getChildAt(i), x, y)?.let { return it }
+            return if (v.canScrollVertically(1) || v.canScrollVertically(-1)) v else null
+        }
+
+        override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.x; downY = e.y; lastY = e.y
+                    target = scrollableAt(this, e.rawX.toInt(), e.rawY.toInt())
+                    if (target != null) parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_MOVE -> target?.let { t ->
+                    val dy = e.y - lastY
+                    lastY = e.y
+                    val sideways = Math.abs(e.x - downX) > Math.abs(e.y - downY) && Math.abs(e.x - downX) > slop
+                    val canMove = when {
+                        dy > 0f -> t.canScrollVertically(-1)
+                        dy < 0f -> t.canScrollVertically(1)
+                        else -> true
+                    }
+                    parent?.requestDisallowInterceptTouchEvent(canMove && !sideways)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> target = null
+            }
+            return super.dispatchTouchEvent(e)
+        }
+    }
+
     /** A placed Android widget as a page card: the widget's own view in a rounded glass frame. */
     private fun androidWidgetCard(id: Int): View? {
         val host = awHost ?: return null
@@ -1557,7 +1601,7 @@ internal class PageContent(
             else -> 0.5f
         }
         val hPx = (wPx * aspect).toInt().coerceIn(dpi(96f), dpi(320f))
-        val box = FrameLayout(activity).apply {
+        val box = WidgetBox().apply {
             // no frame behind it: the widget draws its own background, exactly as on the home screen
             clipToOutline = true
             outlineProvider = object : android.view.ViewOutlineProvider() {
