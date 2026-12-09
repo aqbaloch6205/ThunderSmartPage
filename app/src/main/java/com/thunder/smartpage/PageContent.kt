@@ -2818,20 +2818,36 @@ internal class PageContent(
             }
         }
 
-        private fun setFrom(x: Float) {
+        private var downX = 0f
+        private var downY = 0f
+        private var startP = 0
+        private var dragging = false
+        private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+
+        private fun setTo(v: Float) {
             if (width <= 0) return
-            val p = Math.round((x / width).coerceIn(0f, 1f) * max)
+            val p = Math.round(v).coerceIn(0, max)
             if (p != progress) {
                 progress = p
                 onChange?.invoke(p)
             }
         }
 
+        // A touch alone never changes the system volume (scrolling the page over the slider used to
+        // snap it to the finger and could silence media). Only a clear horizontal drag does, relative to the start.
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { parent?.requestDisallowInterceptTouchEvent(true); setFrom(e.x) }
-                MotionEvent.ACTION_MOVE -> setFrom(e.x)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+                MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; startP = progress; dragging = false }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.x - downX
+                    val dy = e.y - downY
+                    if (!dragging && Math.abs(dx) > slop * 1.5f && Math.abs(dx) > Math.abs(dy) * 1.5f) {
+                        dragging = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    if (dragging && width > 0) setTo(startP + dx / width * max)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { dragging = false; parent?.requestDisallowInterceptTouchEvent(false) }
             }
             return true
         }
@@ -3120,6 +3136,8 @@ internal class PageContent(
         }
 
         fun has(name: String): Boolean = synchronized(bank) { bank.containsKey(name) }
+
+        fun anyPlaying(): Boolean = synchronized(tracks) { tracks.isNotEmpty() }
 
         private fun newTrack(s: ShortArray): android.media.AudioTrack? {
             return try {
@@ -3575,7 +3593,21 @@ internal class PageContent(
             }
         }
 
-        private fun play(n: String, vol: Float = 1f) { if (soundOn && active) sfx.play(n, vol) }
+        private var audioChkAt = 0L
+        private var audioChkRes = false
+
+        /** Another app (TikTok, music, a video...) is playing: stay completely silent, never mix in. */
+        private fun otherAudioPlaying(): Boolean {
+            if (sfx.anyPlaying()) return false
+            val nowMs = android.os.SystemClock.uptimeMillis()
+            if (nowMs - audioChkAt < 800L) return audioChkRes
+            audioChkAt = nowMs
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+            audioChkRes = am != null && am.isMusicActive
+            return audioChkRes
+        }
+
+        private fun play(n: String, vol: Float = 1f) { if (soundOn && active && !otherAudioPlaying()) sfx.play(n, vol) }
 
         private fun toggleSound() {
             soundOn = !soundOn
@@ -3664,8 +3696,7 @@ internal class PageContent(
                 if (!sfx.has("engine")) return
                 engFrame++
                 if (engFrame % 20 != 0) return
-                val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
-                if (am != null && am.isMusicActive) return   // somebody else is playing: do not pile on
+                if (otherAudioPlaying()) return   // somebody else is playing: do not pile on
                 sfx.playLoop("engine", 0.2f)
                 engineOn = true
                 return
