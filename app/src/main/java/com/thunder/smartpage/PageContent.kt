@@ -3311,6 +3311,43 @@ internal class PageContent(
         private val cloudS = floatArrayOf(1.0f, 1.4f, 0.8f, 1.1f, 0.7f)
         private val streakX = floatArrayOf(0.12f, 0.38f, 0.66f, 0.90f, 0.52f)
         private val streakY = floatArrayOf(0.18f, 0.34f, 0.74f, 0.86f, 0.12f)
+        // v8: fully dynamic layouts + real manoeuvre paths
+        private val slotXt = floatArrayOf(0.80f, 0.57f, 0.86f)
+        private val slotYt = floatArrayOf(0.30f, 0.14f, 0.61f)
+        private val slotSt = floatArrayOf(1.0f, 0.86f, 0.92f)
+        private var jbx = 0.5f
+        private var jby = 0.5f
+        private var jbxT = 0.5f
+        private var jbyT = 0.5f
+        private var wmx = 0.2f
+        private var wmy = 0.74f
+        private var wmxT = 0.2f
+        private var wmyT = 0.74f
+        private var acx = 0f            // flare release point (screen px) of the current engagement
+        private var acy = 0f
+        private var manKind = 0         // 0 barrel roll on an arc, 1 loop, 2 S-weave with roll
+        private var manX = 1f
+        private var manA = 0.12f
+        private var pOx = 0f
+        private var pOy = 0f
+        private var pPitch = 0f
+        private var pRoll = 0f
+        private var pScale = 1f
+        private val vxs0 = floatArrayOf(0.13f, 0.31f, 0.50f, 0.68f, 0.86f)
+        private val salvoKind = intArrayOf(0, 1, 2)
+        private var s2jy = 0.30f
+        private var s2dir = 1f
+        private val fdxT = FloatArray(5)
+        private val fdyT = FloatArray(5)
+        private val fjRd = FloatArray(5)
+        private val fjRs = FloatArray(5)
+        private var fpCx = 0.52f
+        private var fpCy = 0.46f
+        private var fpCxT = 0.52f
+        private var fpCyT = 0.46f
+        private var fpCamZ = 0f
+        private var fpTilt = 3f
+        private var fpPan = 0f
 
         init {
             // ---- JF-17 (units: 100 long, tail 3 .. nose 100, nose to the right) ----
@@ -3388,6 +3425,104 @@ internal class PageContent(
             j10Canard.moveTo(82f, 19f); j10Canard.lineTo(74f, 14.4f); j10Canard.lineTo(78f, 19.6f); j10Canard.close()
             j10Intake.moveTo(62f, 22.5f); j10Intake.lineTo(76f, 22f); j10Intake.lineTo(80f, 25f); j10Intake.lineTo(78f, 28f); j10Intake.lineTo(63f, 28.2f); j10Intake.close()
             soundOn = try { context.getSharedPreferences("jet_sfx", Context.MODE_PRIVATE).getBoolean("on", true) } catch (_: Throwable) { true }
+            rollSlots(true, true)
+            fpRandom(true)
+        }
+
+        /** New random spots for the three Rafales, the J-10C and the JF-17 (snap = jump there, otherwise glide). */
+        private fun rollSlots(snapSlots: Boolean, snapJet: Boolean) {
+            val upper = vr.nextInt(3)   // which Rafale sits in the low band
+            for (i in 0..2) {
+                var tries = 0
+                while (true) {
+                    val x = 0.50f + vr.nextFloat() * 0.40f
+                    val y = if (i == upper) 0.60f + vr.nextFloat() * 0.12f else 0.10f + vr.nextFloat() * 0.20f
+                    var ok = true
+                    for (j in 0 until i) {
+                        val dx = x - slotXt[j]
+                        val dy = (y - slotYt[j]) * 1.6f
+                        if (dx * dx + dy * dy < 0.04f) ok = false
+                    }
+                    tries++
+                    if (ok || tries > 24) { slotXt[i] = x; slotYt[i] = y; break }
+                }
+                slotSt[i] = 0.78f + vr.nextFloat() * 0.28f
+                if (snapSlots) { slotX[i] = slotXt[i]; slotY[i] = slotYt[i]; slotS[i] = slotSt[i] }
+            }
+            jbxT = 0.36f + vr.nextFloat() * 0.18f
+            jbyT = 0.40f + vr.nextFloat() * 0.12f
+            wmxT = 0.12f + vr.nextFloat() * 0.20f
+            wmyT = 0.66f + vr.nextFloat() * 0.12f
+            if (snapJet) { jbx = jbxT; jby = jbyT; wmx = wmxT; wmy = wmyT }
+        }
+
+        /** Scene III: new formation shape, break directions, per-jet rolls and camera mood. */
+        private fun fpRandom(snap: Boolean) {
+            val dxs: FloatArray
+            val dys: FloatArray
+            when (vr.nextInt(5)) {
+                0 -> { dxs = floatArrayOf(0.14f, -0.02f, -0.02f, -0.18f, -0.18f); dys = floatArrayOf(0f, -0.12f, 0.13f, -0.22f, 0.24f) }
+                1 -> { dxs = floatArrayOf(0.18f, 0.09f, 0f, -0.09f, -0.18f); dys = floatArrayOf(-0.20f, -0.10f, 0f, 0.10f, 0.20f) }
+                2 -> { dxs = floatArrayOf(0.04f, 0f, 0f, 0f, 0f); dys = floatArrayOf(0f, -0.13f, 0.13f, -0.26f, 0.26f) }
+                3 -> { dxs = floatArrayOf(0.16f, 0f, 0f, -0.14f, -0.28f); dys = floatArrayOf(0f, -0.15f, 0.15f, 0f, 0f) }
+                else -> { dxs = floatArrayOf(0.20f, 0.08f, -0.04f, -0.16f, -0.28f); dys = floatArrayOf(0f, 0.05f, -0.05f, 0.06f, -0.06f) }
+            }
+            val perm = intArrayOf(0, 1, 2, 3, 4)
+            for (i in 4 downTo 1) { val j = vr.nextInt(i + 1); val tv = perm[i]; perm[i] = perm[j]; perm[j] = tv }
+            val mirror = sgn()
+            for (i in 0..4) {
+                fdxT[i] = dxs[perm[i]] + (vr.nextFloat() - 0.5f) * 0.03f
+                fdyT[i] = dys[perm[i]] * mirror + (vr.nextFloat() - 0.5f) * 0.03f
+            }
+            for (i in 0..4) {
+                val sg = if (fdyT[i] > 0.04f) 1f else if (fdyT[i] < -0.04f) -1f else sgn()
+                val by = sg * (0.06f + vr.nextFloat() * 0.14f)
+                val fin = (fdyT[i] + by).coerceIn(-0.34f, 0.36f)
+                fby[i] = fin - fdyT[i]
+                fbx[i] = (vr.nextFloat() - 0.35f) * 0.26f
+                fjRd[i] = if (fType[i] == 0 && vr.nextFloat() < 0.8f) sgn() * (if (vr.nextInt(4) == 0) 2f else 1f) else 0f
+                fjRs[i] = vr.nextFloat() * 0.35f
+            }
+            fpCamZ = vr.nextFloat()
+            fpTilt = sgn() * (2f + vr.nextFloat() * 3f)
+            fpPan = sgn() * vr.nextFloat()
+            fpCxT = 0.44f + vr.nextFloat() * 0.14f
+            fpCyT = 0.42f + vr.nextFloat() * 0.10f
+            if (snap) {
+                for (i in 0..4) { fdx[i] = fdxT[i]; fdy[i] = fdyT[i] }
+                fpCx = fpCxT; fpCy = fpCyT
+            }
+        }
+
+        /** Scene I: where the JF-17 is (offset from its base spot), how it is rolled/pitched, while it breaks (t 6..52). */
+        private fun jetPose(tt: Float, w: Float, h: Float) {
+            pOx = 0f; pOy = 0f; pPitch = 0f; pRoll = 0f; pScale = 1f
+            if (state != 5) return
+            val u = c01((tt - 6f) / 46f)
+            val e = ease(u)
+            val sp = sinf(3.14159f * u)
+            when (manKind) {
+                1 -> {
+                    val th = 6.2832f * e
+                    val r = h * 0.17f
+                    pOx = r * sinf(th)
+                    pOy = mvDir * r * (1f - cosf(th))
+                    pPitch = mvDir * th * 57.2958f
+                    pScale = 1f - 0.42f * sp
+                }
+                2 -> {
+                    pOy = mvDir * h * manA * sinf(6.2832f * u)
+                    pOx = manX * w * 0.05f * sp
+                    pRoll = 6.2832f * rollN * rollDir * e
+                    pPitch = 14f * mvDir * cosf(6.2832f * u)
+                }
+                else -> {
+                    pOy = mvDir * h * manA * sp
+                    pOx = manX * w * 0.06f * sp
+                    pRoll = 6.2832f * rollN * rollDir * e
+                    pPitch = 12f * mvDir * cosf(3.14159f * u)
+                }
+            }
         }
 
         private fun play(n: String, vol: Float = 1f) { if (soundOn) sfx.play(n, vol) }
@@ -3443,6 +3578,11 @@ internal class PageContent(
             mvDir = sgn()
             rollDir = sgn()
             rollN = if (vr.nextInt(4) == 0) 2f else 1f
+            manKind = vr.nextInt(3)
+            manX = sgn()
+            manA = 0.09f + vr.nextFloat() * 0.07f
+            acx = width * jbx
+            acy = height * jby
             evAmp = 0.04f + vr.nextFloat() * 0.05f
             camStyle = vr.nextInt(3)
             camSign = sgn()
@@ -3548,6 +3688,14 @@ internal class PageContent(
                     lastNs = now
                     phase += (0.0035f + boost * 0.02f) * dt
                     boost = Math.max(0f, boost - 0.014f * dt)
+                    val kl = Math.min(1f, 0.02f * dt)
+                    for (i in 0..2) {
+                        slotX[i] += (slotXt[i] - slotX[i]) * kl
+                        slotY[i] += (slotYt[i] - slotY[i]) * kl
+                        slotS[i] += (slotSt[i] - slotS[i]) * kl
+                    }
+                    jbx += (jbxT - jbx) * kl; jby += (jbyT - jby) * kl
+                    wmx += (wmxT - wmx) * kl; wmy += (wmyT - wmy) * kl
                     if (state == 1 || state == 5) jink += (jinkAmp * sinf(t * 0.15f + jinkPh) - jink) * Math.min(1f, 0.1f * dt)
                     else if (state != 2) jink += (0f - jink) * Math.min(1f, 0.05f * dt)
                     when (state) {
@@ -3555,14 +3703,19 @@ internal class PageContent(
                         5 -> {
                             val t0 = t
                             t += dt
-                            if (t0 < 16f && t >= 16f) play("flare", 0.9f)
+                            if (t0 < 16f && t >= 16f) {
+                                play("flare", 0.9f)
+                                jetPose(16f, width.toFloat(), height.toFloat())
+                                acx = width * jbx + pOx
+                                acy = height * jby + pOy
+                            }
                             if (t0 < 60f && t >= 60f) { play("pop", 0.9f); play("crack1", 0.6f) }
                             if (t >= 78f) { state = 1; t = 0f; play("radio", 0.5f); play("launch"); play("lock", 0.6f) }
                         }
                         1 -> { t += dt; if (t >= 40f) { state = 2; t = 0f; alive[tg] = false; kills++; sfx.stop("lock"); play("boom"); play("whistle") } }
                         2 -> { t += dt; if (t >= 90f) {
-                            if (kills >= 3) { state = 3; t = 0f; for (i in 0..2) alive[i] = true; kills = 0; tg = 0; play("flyby", 0.5f) }
-                            else { state = 0; t = 0f; idle = 0f; tg = nextAlive() }
+                            if (kills >= 3) { state = 3; t = 0f; for (i in 0..2) alive[i] = true; kills = 0; tg = 0; rollSlots(true, false); play("flyby", 0.5f) }
+                            else { state = 0; t = 0f; idle = 0f; tg = nextAlive(); rollSlots(false, false) }
                         } }
                         3 -> { t += dt; if (t >= 95f) { state = 0; t = 0f; idle = 0f } }
                     }
@@ -3606,7 +3759,7 @@ internal class PageContent(
             sfx.stop("lock"); sfx.stop("rwr")
             if (soundOn) sfx.prepare()
             if (n == 1) startS400()
-            if (n == 2) fpTimer = 0f
+            if (n == 2) { fpTimer = 0f; fpRandom(true) }
             play("chime", 0.5f)
             invalidate()
         }
@@ -3620,6 +3773,10 @@ internal class PageContent(
             flNext = 0
             sRoll = sgn()
             camSign = sgn()
+            s2jy = 0.28f + vr.nextFloat() * 0.14f
+            s2dir = sgn()
+            for (i in 0..2) salvoKind[i] = vr.nextInt(3)
+            for (i in 0..4) vxs[i] = vxs0[i] + (vr.nextFloat() - 0.5f) * 0.07f
             for (i in 2 downTo 1) { val j = vr.nextInt(i + 1); val tmpv = ivh[i]; ivh[i] = ivh[j]; ivh[j] = tmpv }
         }
 
@@ -3696,7 +3853,7 @@ internal class PageContent(
         // ===================== SCENE II : S-400 strike =====================
         private fun jetX(tt: Float, w: Float) =
             w * (if (tt < 102f) -0.16f + 0.30f * ease((tt - 78f) / 24f) else 0.14f + 0.18f * (tt - 102f) / 98f)
-        private fun jetY(tt: Float, h: Float) = h * 0.30f + sinf(tt * 0.03f) * h * 0.01f
+        private fun jetY(tt: Float, h: Float) = h * s2jy + sinf(tt * 0.03f) * h * 0.01f
 
         /** 0..1 bump around each flare salvo: the JF-17 dips into a break turn. */
         private fun evade01(rt: Float): Float {
@@ -3708,13 +3865,42 @@ internal class PageContent(
             return e
         }
 
-        /** Barrel-roll angle (0..2π) during each flare salvo. */
-        private fun evRoll(rt: Float): Float {
+        private fun evIdx(rt: Float): Int {
             for (i in 0..2) {
                 val x = rt - (salvoAt[i] - 8f)
-                if (x > 0f && x < 34f) return 6.2832f * sRoll * ease(x / 34f)
+                if (x > 0f && x < 34f) return i
             }
-            return 0f
+            return -1
+        }
+        private fun evU(rt: Float, i: Int) = (rt - (salvoAt[i] - 8f)) / 34f
+
+        /** Roll angle (rad) during each flare salvo (kind 0 single roll, 1 loop = no roll, 2 double roll). */
+        private fun evRoll(rt: Float): Float {
+            val i = evIdx(rt)
+            if (i < 0) return 0f
+            val e = ease(evU(rt, i))
+            return when (salvoKind[i]) { 1 -> 0f; 2 -> 12.5664f * sRoll * e; else -> 6.2832f * sRoll * e }
+        }
+        private fun evLoopDeg(rt: Float): Float {
+            val i = evIdx(rt)
+            if (i < 0 || salvoKind[i] != 1) return 0f
+            return 360f * s2dir * ease(evU(rt, i))
+        }
+        private fun evOffX(rt: Float, h: Float): Float {
+            val i = evIdx(rt)
+            if (i < 0 || salvoKind[i] != 1) return 0f
+            return h * 0.13f * sinf(6.2832f * ease(evU(rt, i)))
+        }
+        private fun evOffY(rt: Float, h: Float): Float {
+            val i = evIdx(rt)
+            if (i < 0) return 0f
+            val u = evU(rt, i)
+            return if (salvoKind[i] == 1) s2dir * h * 0.13f * (1f - cosf(6.2832f * ease(u))) else s2dir * h * 0.07f * sinf(3.14159f * u)
+        }
+        private fun evScale(rt: Float): Float {
+            val i = evIdx(rt)
+            if (i < 0 || salvoKind[i] != 1) return 1f
+            return 1f - 0.4f * sinf(3.14159f * evU(rt, i))
         }
 
         private fun releaseFlares(x: Float, y: Float, len: Float, k: Float) {
@@ -3834,8 +4020,8 @@ internal class PageContent(
             val t0 = mtime(r0)
             val t1 = mtime(r1)
             // ---- air defence: SAM launches, flares, interceptors fooled by the decoys ----
-            val jx0 = jetX(t1, w)
-            val jy0 = jetY(t1, h) + h * 0.04f * evade01(r1)
+            val jx0 = jetX(t1, w) + evOffX(r1, h)
+            val jy0 = jetY(t1, h) + evOffY(r1, h)
             val jlen = w * 0.20f
             for (n in 0..2) {
                 if (r0 < ilaunch[n] && r1 >= ilaunch[n]) {
@@ -4158,16 +4344,11 @@ internal class PageContent(
             // approaching JF-17 + launch
             if (tt in 80f..440f) {
                 val len = w * 0.20f
-                val jx = jetX(tt, w)
                 val ev = evade01(rt)
-                val jy = jetY(tt, h) + h * 0.04f * ev
+                val jx = jetX(tt, w) + evOffX(rt, h)
+                val jy = jetY(tt, h) + evOffY(rt, h)
                 val bst = 0.35f + (if (tt in 196f..225f) 0.65f else 0f) + 0.5f * ev
-                c.save()
-                c.translate(jx, jy)
-                c.scale(1f, cosf(evRoll(rt)))
-                c.translate(-jx, -jy)
-                drawJF(c, jx, jy, len / 100f, (if (tt > 200f) 4f else -1f) + 10f * ev, bst, tt < 200f, true)
-                c.restore()
+                drawJF(c, jx, jy, len / 100f * evScale(rt), (if (tt > 200f) 4f else -1f) + 10f * ev * s2dir + evLoopDeg(rt), bst, tt < 200f, true, evRoll(rt))
                 if (tt in 200f..208f) {
                     paint.color = Color.argb(al(1f - (tt - 200f) / 8f, 230), 255, 230, 150)
                     c.drawCircle(jx + w * 0.05f, jy + h * 0.02f, (5f + (tt - 200f)) * k, paint)
@@ -4414,6 +4595,13 @@ internal class PageContent(
 
         // ===================== SCENE III : sunset flypast =====================
         private fun stepFly(dt: Float) {
+            val kf = Math.min(1f, 0.012f * dt)
+            for (i in 0..4) {
+                fdx[i] += (fdxT[i] - fdx[i]) * kf
+                fdy[i] += (fdyT[i] - fdy[i]) * kf
+            }
+            fpCx += (fpCxT - fpCx) * kf
+            fpCy += (fpCyT - fpCy) * kf
             if (fpTimer > 0f) {
                 fpTimer += dt
                 if (fpTimer > 230f) fpTimer = 0f
@@ -4423,6 +4611,7 @@ internal class PageContent(
         private fun fpTap() {
             if (fpTimer == 0f) {
                 fpTimer = 1f
+                fpRandom(false)
                 play("flyby", 1f)
                 play("burner", 0.6f)
             }
@@ -4432,6 +4621,18 @@ internal class PageContent(
             val k = w / 340f
             val bar = Math.max(4f * d, h * 0.09f)
             val hz = h * 0.80f
+            val tTap = fpTimer / 230f
+            val amt = if (fpTimer <= 0f) 0f else 0.5f - 0.5f * cosf(tTap * 6.2832f)
+            // cinematic camera: drift always, push/pull + dutch tilt + pan while the formation breaks
+            val fzz = 1.06f + 0.02f * sinf(phase * 35f) + (0.08f * fpCamZ - 0.03f) * amt
+            val fdut = sinf(phase * 22f) * 1.1f + fpTilt * amt
+            val fpx = w * 0.5f + sinf(phase * 28f) * w * 0.015f + fpPan * w * 0.08f * amt
+            val fpy = h * 0.5f
+            c.save()
+            c.translate(fpx, fpy)
+            c.rotate(fdut)
+            c.scale(fzz, fzz)
+            c.translate(-fpx, -fpy)
             paint.style = Paint.Style.FILL
             paint.shader = fpSky
             c.drawRect(-10f * d, -10f * d, w + 10f * d, h + 10f * d, paint)
@@ -4530,10 +4731,8 @@ internal class PageContent(
             c.restore()
 
             // formation
-            val tTap = fpTimer / 230f
-            val amt = if (fpTimer <= 0f) 0f else 0.5f - 0.5f * cosf(tTap * 6.2832f)
-            val cx = w * 0.52f
-            val cy = h * 0.46f
+            val cx = w * fpCx
+            val cy = h * fpCy
             val bst = 0.3f + boost * 0.7f + amt * 0.7f
             for (i in 0..4) {
                 val bx = fdx[i] * w + fbx[i] * w * amt
@@ -4572,7 +4771,10 @@ internal class PageContent(
             for (n in 0..4) {
                 val i = fOrder[n]
                 val len = w * 0.22f * fsc[i]
-                if (fType[i] == 0) drawJF(c, fjx[i], fjy[i], len / 100f, fjr[i], bst, false, false)
+                if (fType[i] == 0) {
+                    val rr = if (fjRd[i] != 0f) 6.2832f * fjRd[i] * ease((tTap - fjRs[i]) / 0.4f) else 0f
+                    drawJF(c, fjx[i], fjy[i], len / 100f, fjr[i], bst, false, false, rr)
+                }
                 else drawJ10(c, fjx[i], fjy[i], len, fjr[i], false)
             }
             // sun flare
@@ -4590,6 +4792,7 @@ internal class PageContent(
                 c.drawCircle(sx + (w * 0.5f - sx) * fl[i], sy + (h * 0.5f - sy) * fl[i], fr[i] * k, paint)
             }
 
+            c.restore()
             cinematicOverlay(c, w, h, d, bar, Color.argb(40, 60, 10, 90), Color.argb(46, 255, 110, 40))
             drawText(c, "SCENE III  ·  FLYPAST  ·  GOLDEN HOUR", 12f * d, bar * 0.5f + 3f * d, 7.5f * d, Color.argb(190, 255, 224, 190), Paint.Align.LEFT, 0.05f)
             val prompt = if (fpTimer == 0f) "TAP  ·  BREAK FORMATION" else "BREAK  ·  RE-FORM"
@@ -4598,7 +4801,77 @@ internal class PageContent(
         }
 
         /** JF-17 side view centred at cx,cy; sc = px per unit (100 units long). */
-        private fun drawJF(c: Canvas, cx: Float, cy: Float, sc: Float, pitch: Float, bst: Float, rail: Boolean, trail: Boolean) {
+        /** JF-17 with a real roll: a squashed side view blended with a top/belly planform so it never collapses into a line. */
+        private fun drawJF(c: Canvas, cx: Float, cy: Float, sc: Float, pitch: Float, bst: Float, rail: Boolean, trail: Boolean, roll: Float = 0f) {
+            val cr = cosf(roll)
+            if (roll == 0f || cr > 0.995f) { drawJFSide(c, cx, cy, sc, pitch, bst, rail, trail); return }
+            val sr = sinf(roll)
+            if (Math.abs(sr) > 0.07f) {
+                c.save()
+                c.translate(cx, cy)
+                c.rotate(pitch)
+                c.scale(sc, sc)
+                c.translate(-50f, -19f)
+                drawJFTop(c, sr, bst)
+                c.restore()
+            }
+            val fy = if (cr >= 0f) Math.max(cr, 0.03f) else Math.min(cr, -0.03f)
+            c.save()
+            c.translate(cx, cy)
+            c.rotate(pitch)
+            c.translate(0f, 3f * sc)
+            c.scale(1f, fy)
+            c.translate(0f, -3f * sc)
+            c.rotate(-pitch)
+            drawJFSide(c, 0f, 0f, sc, pitch, bst, rail, trail)
+            c.restore()
+        }
+
+        /** Top (sr > 0) or belly (sr < 0) planform in jet units, centre line y = 22. */
+        private fun drawJFTop(c: Canvas, sr: Float, bst: Float) {
+            val a = al(Math.abs(sr) * 1.4f - 0.1f, 255)
+            if (a < 6) return
+            val lit = sr > 0f
+            val r0 = if (lit) 196 else 118
+            val g0 = if (lit) 208 else 130
+            val b0 = if (lit) 224 else 148
+            paint.shader = null
+            paint.style = Paint.Style.FILL
+            // afterburner
+            paint.color = Color.argb(a * 8 / 10, 255, 190, 90)
+            rect.set(-14f - 20f * bst, 21f, 4f, 23f)
+            c.drawOval(rect, paint)
+            // tailplanes
+            paint.color = Color.argb(a, r0 - 30, g0 - 30, b0 - 30)
+            tmp.reset(); tmp.moveTo(16f, 20f); tmp.lineTo(5f, 12f); tmp.lineTo(2.5f, 12f); tmp.lineTo(4.5f, 20.5f); tmp.close()
+            c.drawPath(tmp, paint)
+            tmp.reset(); tmp.moveTo(16f, 24f); tmp.lineTo(5f, 32f); tmp.lineTo(2.5f, 32f); tmp.lineTo(4.5f, 23.5f); tmp.close()
+            c.drawPath(tmp, paint)
+            // wings
+            paint.color = Color.argb(a, r0, g0, b0)
+            tmp.reset(); tmp.moveTo(68f, 19.6f); tmp.lineTo(40f, -4f); tmp.lineTo(30f, -4f); tmp.lineTo(30f, 19.2f); tmp.close()
+            c.drawPath(tmp, paint)
+            tmp.reset(); tmp.moveTo(68f, 24.4f); tmp.lineTo(40f, 48f); tmp.lineTo(30f, 48f); tmp.lineTo(30f, 24.8f); tmp.close()
+            c.drawPath(tmp, paint)
+            // fuselage
+            paint.color = Color.argb(a, r0 - 20, g0 - 20, b0 - 20)
+            tmp.reset()
+            tmp.moveTo(100f, 22f); tmp.lineTo(92f, 19.8f); tmp.lineTo(70f, 18.2f); tmp.lineTo(30f, 18.6f); tmp.lineTo(5f, 19.4f); tmp.lineTo(3f, 22f)
+            tmp.lineTo(5f, 24.6f); tmp.lineTo(30f, 25.4f); tmp.lineTo(70f, 25.8f); tmp.lineTo(92f, 24.2f); tmp.close()
+            c.drawPath(tmp, paint)
+            if (lit) {
+                paint.color = Color.argb(a, 40, 80, 130)
+                rect.set(64f, 20.4f, 82f, 23.6f)
+                c.drawOval(rect, paint)
+            }
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 0.5f
+            paint.color = Color.argb(a * 6 / 10, 20, 30, 42)
+            c.drawPath(tmp, paint)
+            paint.style = Paint.Style.FILL
+        }
+
+        private fun drawJFSide(c: Canvas, cx: Float, cy: Float, sc: Float, pitch: Float, bst: Float, rail: Boolean, trail: Boolean) {
             c.save()
             c.translate(cx, cy)
             c.rotate(pitch)
@@ -4928,7 +5201,7 @@ internal class PageContent(
                 }
                 val gain = when (camStyle) { 0 -> 0.15f; 1 -> 0.25f; else -> 0.10f }
                 val evZ = when (camStyle) { 0 -> 0.09f; 1 -> 0.02f; else -> 0.28f }
-                val zz = 1.04f + 0.02f * sinf(phase * 40f) + gain * ck + evZ * evc
+                val zz = 1.04f + 0.02f * sinf(phase * 40f) + gain * ck + evZ * evc - (if (manKind == 1) 0.2f * evc else 0f)
                 var ppx = lerp(w * 0.5f + sinf(phase * 30f) * w * 0.02f, rx, ck * 0.8f)
                 var ppy = lerp(h * 0.5f, ry, ck * 0.8f)
                 if (camStyle == 1) { ppx = lerp(ppx, rx, evc * 0.5f); ppy = lerp(ppy, ry, evc * 0.5f) }
@@ -4995,11 +5268,12 @@ internal class PageContent(
             val len = Math.min(w * 0.5f, h * 2.5f)
             val sc = len / 100f
             val wave = phase * 2.0 * Math.PI * 1.3
-            val cx = w * 0.5f
+            jetPose(t, w, h)
+            val cx = w * jbx + pOx
             val shake = Math.sin(phase * 900.0).toFloat() * boost * 0.8f * d
             val ev = if (state == 5) Math.sin(Math.PI * ((t - 6f) / 46f).coerceIn(0f, 1f)).toFloat() else 0f
-            val cy = h * 0.5f + Math.sin(wave).toFloat() * h * 0.03f + shake + ev * mvDir * h * evAmp
-            val pitch = -2f + Math.sin(wave + 1.0).toFloat() * 1.3f + ev * 9f * mvDir
+            val cy = h * jby + Math.sin(wave).toFloat() * h * 0.03f + shake + pOy
+            val pitch = -2f + Math.sin(wave + 1.0).toFloat() * 1.3f + pPitch
             val rl = len * 0.36f
 
             // ---- three Rafales (slots; a new flight slides in once all are down) ----
@@ -5024,23 +5298,17 @@ internal class PageContent(
             }
             // ---- J-10C wingman (behind, lower left) ----
             val jl = len * 0.42f
-            val jx = w * 0.2f
-            val jy = h * 0.74f + Math.sin(wave * 0.9 + 1.0).toFloat() * h * 0.015f
+            val jx = w * wmx
+            val jy = h * wmy + Math.sin(wave * 0.9 + 1.0).toFloat() * h * 0.015f
             val jRot = Math.sin(wave * 1.1 + 0.5).toFloat() * 1.2f - 1f
             drawJ10(c, jx, jy, jl, jRot, !(state in 1..2 && shooter == 1))
 
-            val roll = if (state == 5) 6.2832f * rollN * rollDir * ease((t - 6f) / 46f) else 0f
-            c.save()
-            c.translate(cx, cy)
-            c.scale(1f, cosf(roll))
-            c.translate(-cx, -cy)
-            drawJF(c, cx, cy, sc, pitch, boost + ev * 0.6f, state == 0 || state == 3 || state == 5 || shooter != 0, true)
-            c.restore()
+            drawJF(c, cx, cy, sc * pScale, pitch, boost + ev * 0.6f, state == 0 || state == 3 || state == 5 || shooter != 0, true, pRoll)
 
             // ---- enemy shot: the target Rafale fires, the JF-17 pops flares, the missile is decoyed ----
             if (state == 5) {
-                val bx = cx - len * 0.30f
-                val by = cy + len * 0.06f
+                val bx = acx - len * 0.30f
+                val by = acy + len * 0.06f
                 val sx0 = rx - tsz[tg] * 0.28f
                 val sy0 = ry + tsz[tg] * 0.06f
                 val jxn = cx + len * 0.12f
