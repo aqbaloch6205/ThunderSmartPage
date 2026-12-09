@@ -109,7 +109,7 @@ internal class PageContent(
         Widget("month", "Month calendar", "This month at a glance", Glyph.CALENDAR, Color.rgb(88, 86, 214), false),
         Widget("volume", "Volume", "Media, ringtone and alarm sliders", Glyph.VOLUME, Color.rgb(255, 45, 85), false),
         Widget("stopwatch", "Stopwatch", "Start, pause and reset", Glyph.TIMER, Color.rgb(175, 82, 222), false),
-        Widget("jf17", "JF-17 Thunder", "JF-17 side view with HUD and afterburner", Glyph.TIMER, Color.rgb(1, 100, 60), false),
+        Widget("jf17", "JF-17 Thunder", "JF-17 side view with HUD, tap to shoot down a Rafale", Glyph.TIMER, Color.rgb(1, 100, 60), false),
         Widget("network", "Network speed", "Live download and upload speed", Glyph.WIFI, Color.rgb(48, 176, 199), false),
         Widget("worldclock", "World clock", "Karachi, London, Dubai and New York", Glyph.CLOCK, Color.rgb(255, 159, 10), false),
         Widget("focus", "Focus timer", "15, 25 or 45 minutes of focus", Glyph.TIMER, Color.rgb(255, 69, 58), false),
@@ -2868,9 +2868,9 @@ internal class PageContent(
     }
 
     /**
-     * Side-view JF-17 Thunder flying right, in a sky with parallax clouds and a green HUD overlay.
-     * Shaded fuselage, canopy, intake, fin with flag flash, wing + wingtip-rail missile, nozzle with afterburner (shock diamonds).
-     * [surge] = afterburner burst and fires the missile (it reloads after it flies off).
+     * Side-view JF-17 Thunder in a sky (sun glow, mountains, parallax clouds, speed streaks) with a green HUD.
+     * A Rafale flies ahead. Tap = afterburner + PL-5 launch: the missile locks on, hits, the Rafale explodes and
+     * tumbles down trailing smoke; a new one flies in a moment later and the missile reloads.
      */
     private class JetView(context: Context) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -2879,32 +2879,48 @@ internal class PageContent(
         private val stab = Path()
         private val intake = Path()
         private val canopy = Path()
+        private val rBody = Path()
+        private val rCanopy = Path()
+        private val rWing = Path()
+        private val rCanard = Path()
+        private val rIntake = Path()
         private val skyPath = Path()
+        private val hills = Path()
         private val tmp = Path()
         private val rect = RectF()
         private var skyShader: android.graphics.Shader? = null
         private var phase = 0f
         private var boost = 0f
-        private var mOff = 0f // 0 = missile on the rail, >0 = flying (jet units)
         private var anim: ValueAnimator? = null
+        private var lastNs = 0L
+        // 0 idle, 1 missile flying, 2 explosion + falling wreck, 3 new Rafale flying in
+        private var state = 0
+        private var t = 0f
+        private var rx = 0f
+        private var ry = 0f
+        private var hx = 0f
+        private var hy = 0f
+        private var captured = false
         private val cloudX = floatArrayOf(0.10f, 0.45f, 0.80f, 0.30f, 0.65f)
-        private val cloudY = floatArrayOf(0.22f, 0.64f, 0.36f, 0.84f, 0.12f)
+        private val cloudY = floatArrayOf(0.22f, 0.60f, 0.36f, 0.78f, 0.12f)
         private val cloudS = floatArrayOf(1.0f, 1.4f, 0.8f, 1.1f, 0.7f)
+        private val streakX = floatArrayOf(0.12f, 0.38f, 0.66f, 0.90f, 0.52f)
+        private val streakY = floatArrayOf(0.18f, 0.34f, 0.74f, 0.86f, 0.12f)
 
         init {
-            // units: 100 long (tail 3 .. nose 100), 40 tall, nose to the right
+            // ---- JF-17 (units: 100 long, tail 3 .. nose 100, nose to the right) ----
             body.moveTo(100f, 22.5f)
             body.quadTo(96f, 20f, 90f, 19f)
             body.lineTo(83f, 17.7f)
             body.lineTo(60f, 16.5f)
             body.lineTo(30f, 16.8f)
             body.lineTo(27f, 16.8f)
-            body.lineTo(15f, 2.5f)   // fin leading edge
+            body.lineTo(15f, 2.5f)
             body.lineTo(11.5f, 2.5f)
-            body.lineTo(9.5f, 17f)   // fin trailing edge
+            body.lineTo(9.5f, 17f)
             body.lineTo(5f, 17.6f)
             body.lineTo(3f, 18.6f)
-            body.lineTo(3f, 25.8f)   // nozzle
+            body.lineTo(3f, 25.8f)
             body.lineTo(8f, 26.4f)
             body.lineTo(30f, 27.4f)
             body.lineTo(52f, 29f)
@@ -2912,35 +2928,41 @@ internal class PageContent(
             body.lineTo(80f, 26f)
             body.lineTo(92f, 24.2f)
             body.close()
+            wing.moveTo(66f, 24f); wing.lineTo(42f, 23.6f); wing.lineTo(23f, 29.4f); wing.lineTo(39f, 29.6f); wing.close()
+            stab.moveTo(19f, 22.6f); stab.lineTo(6f, 25.4f); stab.lineTo(9.5f, 26.2f); stab.lineTo(22f, 24.4f); stab.close()
+            intake.moveTo(52f, 21f); intake.lineTo(63f, 20.6f); intake.lineTo(66f, 23f); intake.lineTo(64f, 27.8f); intake.lineTo(52.5f, 28.6f); intake.close()
+            canopy.moveTo(83.5f, 17.7f); canopy.quadTo(80f, 12.4f, 72f, 12.6f); canopy.quadTo(65f, 12.9f, 61.5f, 16.6f); canopy.close()
 
-            wing.moveTo(66f, 24f)
-            wing.lineTo(42f, 23.6f)
-            wing.lineTo(23f, 29.4f)
-            wing.lineTo(39f, 29.6f)
-            wing.close()
-
-            stab.moveTo(19f, 22.6f)
-            stab.lineTo(6f, 25.4f)
-            stab.lineTo(9.5f, 26.2f)
-            stab.lineTo(22f, 24.4f)
-            stab.close()
-
-            intake.moveTo(52f, 21f)
-            intake.lineTo(63f, 20.6f)
-            intake.lineTo(66f, 23f)
-            intake.lineTo(64f, 27.8f)
-            intake.lineTo(52.5f, 28.6f)
-            intake.close()
-
-            canopy.moveTo(83.5f, 17.7f)
-            canopy.quadTo(80f, 12.4f, 72f, 12.6f)
-            canopy.quadTo(65f, 12.9f, 61.5f, 16.6f)
-            canopy.close()
+            // ---- Rafale (same orientation) ----
+            rBody.moveTo(100f, 20.5f)
+            rBody.quadTo(95f, 18.5f, 88f, 17.2f)
+            rBody.lineTo(76f, 16f)
+            rBody.lineTo(54f, 15.6f)
+            rBody.lineTo(42f, 14.6f)
+            rBody.lineTo(28f, 14.4f)
+            rBody.lineTo(23f, 4f)
+            rBody.lineTo(18.5f, 4f)
+            rBody.lineTo(16.5f, 15f)
+            rBody.lineTo(7f, 16f)
+            rBody.lineTo(3f, 17.5f)
+            rBody.lineTo(3f, 23.5f)
+            rBody.lineTo(8f, 24.4f)
+            rBody.lineTo(28f, 25.4f)
+            rBody.lineTo(52f, 27f)
+            rBody.lineTo(68f, 26.8f)
+            rBody.lineTo(84f, 24.4f)
+            rBody.lineTo(95f, 22.2f)
+            rBody.close()
+            rCanopy.moveTo(86f, 17.4f); rCanopy.quadTo(82f, 12.6f, 74f, 12.8f); rCanopy.quadTo(68f, 13f, 64f, 15.8f); rCanopy.close()
+            rWing.moveTo(72f, 23f); rWing.lineTo(44f, 22.6f); rWing.lineTo(12f, 27.6f); rWing.lineTo(38f, 27.8f); rWing.close()
+            rCanard.moveTo(78f, 18f); rCanard.lineTo(69f, 13.6f); rCanard.lineTo(73f, 18.6f); rCanard.close()
+            rIntake.moveTo(60f, 19.5f); rIntake.lineTo(70f, 19f); rIntake.lineTo(72f, 22f); rIntake.lineTo(70f, 26.6f); rIntake.lineTo(60.5f, 26.8f); rIntake.close()
         }
 
+        /** Tap: afterburner, and fire if the missile is on the rail. */
         fun surge() {
             boost = 1f
-            if (mOff == 0f) mOff = 0.01f
+            if (state == 0) { state = 1; t = 0f }
         }
 
         override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
@@ -2959,16 +2981,21 @@ internal class PageContent(
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
             anim?.cancel()
+            lastNs = 0L
             anim = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 1000
                 repeatCount = ValueAnimator.INFINITE
                 interpolator = android.view.animation.LinearInterpolator()
                 addUpdateListener {
-                    phase += 0.0035f + boost * 0.02f
-                    boost = Math.max(0f, boost - 0.014f)
-                    if (mOff > 0f) {
-                        mOff += 2.4f + mOff * 0.05f
-                        if (mOff > 320f) mOff = 0f // reloaded
+                    val now = System.nanoTime()
+                    val dt = if (lastNs == 0L) 1f else Math.min(3f, (now - lastNs) / 16666667f)
+                    lastNs = now
+                    phase += (0.0035f + boost * 0.02f) * dt
+                    boost = Math.max(0f, boost - 0.014f * dt)
+                    when (state) {
+                        1 -> { t += dt; if (t >= 40f) { state = 2; t = 0f } }
+                        2 -> { t += dt; if (t >= 90f) { state = 3; t = 0f } }
+                        3 -> { t += dt; if (t >= 70f) { state = 0; t = 0f } }
                     }
                     invalidate()
                 }
@@ -2985,6 +3012,76 @@ internal class PageContent(
         private fun lin(x0: Float, y0: Float, x1: Float, y1: Float, a: Int, b: Int) =
             android.graphics.LinearGradient(x0, y0, x1, y1, a, b, android.graphics.Shader.TileMode.CLAMP)
 
+        /** Missile body in JF-17 units (tail 24, nose 57.5, centre y 32.2). */
+        private fun drawMissile(c: Canvas) {
+            paint.style = Paint.Style.FILL
+            paint.shader = lin(0f, 31f, 0f, 33.4f, Color.rgb(240, 244, 248), Color.rgb(150, 160, 174))
+            rect.set(24f, 31f, 50f, 33.4f)
+            c.drawRoundRect(rect, 1.1f, 1.1f, paint)
+            paint.shader = null
+            tmp.reset()
+            tmp.moveTo(50f, 31f); tmp.lineTo(57.5f, 32.2f); tmp.lineTo(50f, 33.4f); tmp.close()
+            paint.color = Color.rgb(60, 66, 78)
+            c.drawPath(tmp, paint)
+            paint.color = Color.rgb(200, 50, 44)
+            c.drawRect(43f, 31f, 44.6f, 33.4f, paint)
+            paint.color = Color.rgb(96, 106, 122)
+            tmp.reset()
+            tmp.moveTo(24.5f, 31f); tmp.lineTo(22f, 29.2f); tmp.lineTo(28.5f, 31f); tmp.close()
+            tmp.moveTo(24.5f, 33.4f); tmp.lineTo(22f, 35.2f); tmp.lineTo(28.5f, 33.4f); tmp.close()
+            tmp.moveTo(45.5f, 31f); tmp.lineTo(44f, 29.8f); tmp.lineTo(48f, 31f); tmp.close()
+            tmp.moveTo(45.5f, 33.4f); tmp.lineTo(44f, 34.6f); tmp.lineTo(48f, 33.4f); tmp.close()
+            c.drawPath(tmp, paint)
+        }
+
+        /** Rafale of [len] px centred at x,y; [dark] = burnt wreck. */
+        private fun drawRafale(c: Canvas, x: Float, y: Float, len: Float, rot: Float, dark: Boolean, flame: Boolean) {
+            val s = len / 100f
+            c.save()
+            c.translate(x, y)
+            c.rotate(rot)
+            c.scale(s, s)
+            c.translate(-50f, -19f)
+            paint.style = Paint.Style.FILL
+            if (flame) {
+                val fl = 9f + 3f * Math.sin(phase * 600.0).toFloat()
+                paint.shader = lin(3f, 0f, 3f - fl, 0f, Color.rgb(255, 190, 90), Color.argb(0, 255, 90, 0))
+                rect.set(3f - fl, 19.6f, 4f, 21.6f)
+                c.drawOval(rect, paint)
+                paint.shader = null
+            }
+            val top = if (dark) Color.rgb(96, 96, 100) else Color.rgb(216, 222, 230)
+            val bot = if (dark) Color.rgb(30, 30, 34) else Color.rgb(112, 126, 146)
+            paint.shader = lin(0f, 4f, 0f, 27f, top, bot)
+            c.drawPath(rBody, paint)
+            paint.shader = lin(0f, 22.6f, 0f, 27.8f, if (dark) Color.rgb(70, 70, 74) else Color.rgb(190, 200, 214), bot)
+            c.drawPath(rWing, paint)
+            paint.shader = null
+            paint.color = if (dark) Color.rgb(60, 60, 64) else Color.rgb(150, 162, 178)
+            c.drawPath(rCanard, paint)
+            paint.color = Color.argb(215, 16, 22, 34)
+            c.drawPath(rIntake, paint)
+            paint.shader = lin(0f, 12.8f, 0f, 17.4f, if (dark) Color.rgb(60, 60, 64) else Color.rgb(250, 214, 150), if (dark) Color.rgb(20, 20, 24) else Color.rgb(60, 70, 96))
+            c.drawPath(rCanopy, paint)
+            paint.shader = null
+            if (!dark) {
+                // French roundel
+                paint.color = Color.rgb(30, 60, 160); c.drawCircle(46f, 20.2f, 2.5f, paint)
+                paint.color = Color.WHITE; c.drawCircle(46f, 20.2f, 1.7f, paint)
+                paint.color = Color.rgb(210, 40, 40); c.drawCircle(46f, 20.2f, 0.8f, paint)
+                // tail stripes
+                paint.color = Color.rgb(30, 60, 160); c.drawRect(19.5f, 6.5f, 20.5f, 12.5f, paint)
+                paint.color = Color.rgb(210, 40, 40); c.drawRect(21f, 6.5f, 22f, 12.5f, paint)
+            }
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 0.6f
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.color = Color.argb(130, 20, 30, 42)
+            c.drawPath(rBody, paint)
+            paint.style = Paint.Style.FILL
+            c.restore()
+        }
+
         override fun onDraw(c: Canvas) {
             val w = width.toFloat()
             val h = height.toFloat()
@@ -2992,12 +3089,34 @@ internal class PageContent(
             val d = resources.displayMetrics.density
             c.save()
             c.clipPath(skyPath)
-            // sky
+            // sky + sun glow
             paint.style = Paint.Style.FILL
             paint.shader = skyShader
             c.drawRect(0f, 0f, w, h, paint)
+            paint.shader = android.graphics.RadialGradient(w * 0.14f, h * 0.3f, h * 0.55f, Color.argb(120, 255, 236, 190), Color.argb(0, 255, 236, 190), android.graphics.Shader.TileMode.CLAMP)
+            c.drawRect(0f, 0f, w, h, paint)
             paint.shader = null
-            // parallax clouds
+            // distant mountains (two layers, slow parallax)
+            for (layer in 0..1) {
+                val amp = h * (if (layer == 0) 0.07f else 0.045f)
+                val baseY = h * (if (layer == 0) 0.90f else 0.97f)
+                val freq = if (layer == 0) 9f else 14f
+                val spd = if (layer == 0) 4f else 9f
+                hills.reset()
+                hills.moveTo(0f, h)
+                var x = 0f
+                while (x <= w + 8f * d) {
+                    val a = x / w * freq - phase * spd
+                    val y = baseY - amp * (0.55f + 0.3f * Math.sin(a.toDouble()).toFloat() + 0.15f * Math.sin(a * 2.7 + 1.0).toFloat())
+                    hills.lineTo(x, y)
+                    x += 8f * d
+                }
+                hills.lineTo(w + 8f * d, h)
+                hills.close()
+                paint.color = if (layer == 0) Color.argb(120, 40, 70, 120) else Color.argb(190, 14, 34, 64)
+                c.drawPath(hills, paint)
+            }
+            // clouds
             for (i in cloudX.indices) {
                 val speed = 0.5f + (i % 3) * 0.35f
                 val p = ((cloudX[i] - phase * speed) % 1.2f + 1.2f) % 1.2f - 0.1f
@@ -3010,27 +3129,55 @@ internal class PageContent(
                 rect.set(x + cw * 0.25f, y - ch * 0.55f, x + cw * 0.75f, y + ch * 0.6f); c.drawOval(rect, paint)
                 rect.set(x - cw * 0.3f, y + ch * 0.25f, x + cw * 0.5f, y + ch * 1.1f); c.drawOval(rect, paint)
             }
+            // speed streaks
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeWidth = 1.2f * d
+            for (i in streakX.indices) {
+                val sp = 1.4f + (i % 3) * 0.5f
+                val p = ((streakX[i] - phase * sp) % 1f + 1f) % 1f
+                paint.color = Color.argb(50 + 20 * (i % 3), 255, 255, 255)
+                c.drawLine(p * w, streakY[i] * h, p * w + w * 0.07f, streakY[i] * h, paint)
+            }
+            paint.style = Paint.Style.FILL
 
-            // ---- jet ----
             val len = Math.min(w * 0.5f, h * 2.5f)
             val sc = len / 100f
             val wave = phase * 2.0 * Math.PI * 1.3
             val cx = w * 0.5f
-            val cy = h * 0.5f + Math.sin(wave).toFloat() * h * 0.03f
+            val shake = Math.sin(phase * 900.0).toFloat() * boost * 0.8f * d
+            val cy = h * 0.5f + Math.sin(wave).toFloat() * h * 0.03f + shake
             val pitch = -2f + Math.sin(wave + 1.0).toFloat() * 1.3f
+            val rl = len * 0.36f
+
+            // ---- Rafale position (base slot, slides in after a kill) ----
+            val rBaseX = w * 0.80f
+            val rBaseY = h * 0.27f + Math.sin(wave * 1.7).toFloat() * h * 0.02f
+            var rax = rBaseX
+            if (state == 3) {
+                val u = (t / 70f).coerceIn(0f, 1f)
+                rax = rBaseX + (1f - u) * (1f - u) * w * 0.35f
+            }
+            if (state != 2) { rx = rax; ry = rBaseY; captured = false }
+            val rRot = Math.sin(wave * 1.3 + 2.0).toFloat() * 1.5f - 1f
+            if (state != 2) drawRafale(c, rx, ry, rl, rRot, false, true)
+
+            // ---- JF-17 ----
             c.save()
             c.translate(cx, cy)
             c.rotate(pitch)
             c.scale(sc, sc)
             c.translate(-50f, -19f)
 
-            // contrail
             paint.shader = lin(3f, 0f, -260f, 0f, Color.argb(120, 255, 255, 255), Color.argb(0, 255, 255, 255))
             rect.set(-260f, 21.2f, 3f, 23.2f)
             c.drawRoundRect(rect, 1f, 1f, paint)
-            // afterburner: outer flame, hot core, shock diamonds
+            // afterburner: halo, flame, hot core, shock diamonds
             val flick = 0.78f + 0.22f * Math.sin(phase * 700.0).toFloat()
             val fl = (14f + 20f * boost) * flick
+            paint.shader = android.graphics.RadialGradient(3f, 22.2f, 9f + 8f * boost, Color.argb(110, 255, 160, 60), Color.argb(0, 255, 120, 0), android.graphics.Shader.TileMode.CLAMP)
+            rect.set(-8f, 12f, 14f, 32f)
+            c.drawOval(rect, paint)
             paint.shader = lin(3f, 0f, 3f - fl, 0f, Color.rgb(255, 205, 90), Color.argb(0, 255, 90, 0))
             rect.set(3f - fl, 20.1f, 4f, 24.3f)
             c.drawOval(rect, paint)
@@ -3045,12 +3192,17 @@ internal class PageContent(
                 c.drawOval(rect, paint)
             }
 
-            // tailplane (behind body)
             paint.shader = lin(0f, 22f, 0f, 27f, Color.rgb(150, 164, 182), Color.rgb(88, 100, 118))
             c.drawPath(stab, paint)
+            // centreline fuel tank on a pylon
+            paint.color = Color.rgb(70, 78, 92)
+            c.drawRect(65f, 28f, 67f, 29.4f, paint)
+            paint.shader = lin(0f, 29f, 0f, 32.4f, Color.rgb(214, 222, 232), Color.rgb(98, 110, 128))
+            rect.set(58f, 29f, 82f, 32.4f)
+            c.drawRoundRect(rect, 1.7f, 1.7f, paint)
             paint.shader = null
 
-            // fuselage + fin: top-lit gradient, dark belly
+            // fuselage
             paint.shader = android.graphics.LinearGradient(
                 0f, 2f, 0f, 29f,
                 intArrayOf(Color.rgb(226, 234, 242), Color.rgb(160, 176, 194), Color.rgb(100, 114, 134), Color.rgb(70, 82, 100)),
@@ -3059,7 +3211,14 @@ internal class PageContent(
             )
             c.drawPath(body, paint)
             paint.shader = null
-            // nozzle: dark metal with glowing inside
+            // spine highlight
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeWidth = 0.7f
+            paint.color = Color.argb(150, 255, 255, 255)
+            c.drawLine(30f, 17.4f, 60f, 17.1f, paint)
+            paint.style = Paint.Style.FILL
+            // nozzle
             paint.color = Color.rgb(54, 60, 70)
             rect.set(2f, 18.8f, 7f, 25.8f)
             c.drawRoundRect(rect, 1.2f, 1.2f, paint)
@@ -3067,10 +3226,8 @@ internal class PageContent(
             rect.set(1.8f, 20.4f, 3.8f, 24.2f)
             c.drawOval(rect, paint)
 
-            // outline + panel lines
             paint.style = Paint.Style.STROKE
             paint.strokeJoin = Paint.Join.ROUND
-            paint.strokeCap = Paint.Cap.ROUND
             paint.strokeWidth = 0.6f
             paint.color = Color.argb(130, 20, 30, 42)
             c.drawPath(body, paint)
@@ -3080,10 +3237,9 @@ internal class PageContent(
             c.drawLine(66f, 21.4f, 91f, 22f, paint)
             c.drawLine(40f, 17f, 41f, 27.4f, paint)
             c.drawLine(88f, 19f, 88.5f, 24.4f, paint)
-            c.drawLine(100f, 22.5f, 104f, 22.5f, paint) // pitot
+            c.drawLine(100f, 22.5f, 104f, 22.5f, paint)
             paint.style = Paint.Style.FILL
 
-            // intake
             paint.color = Color.argb(215, 16, 22, 34)
             c.drawPath(intake, paint)
             paint.style = Paint.Style.STROKE
@@ -3092,7 +3248,6 @@ internal class PageContent(
             c.drawLine(52f, 21f, 63f, 20.6f, paint)
             paint.style = Paint.Style.FILL
 
-            // canopy
             paint.shader = lin(0f, 12.5f, 0f, 17.7f, Color.rgb(120, 180, 232), Color.rgb(18, 44, 82))
             c.drawPath(canopy, paint)
             paint.shader = null
@@ -3106,7 +3261,7 @@ internal class PageContent(
             c.drawLine(71.5f, 12.7f, 72.5f, 17.3f, paint)
             paint.style = Paint.Style.FILL
 
-            // fin flash: green with a little crescent
+            // fin flash + roundel
             paint.color = Color.rgb(27, 138, 75)
             rect.set(12.4f, 6f, 17.6f, 12.4f)
             c.drawRoundRect(rect, 0.8f, 0.8f, paint)
@@ -3114,15 +3269,16 @@ internal class PageContent(
             c.drawCircle(15f, 9.2f, 1.4f, paint)
             paint.color = Color.rgb(27, 138, 75)
             c.drawCircle(15.6f, 8.9f, 1.15f, paint)
-            // roundel on the fuselage
-            paint.color = Color.rgb(27, 138, 75)
             c.drawCircle(36f, 22.2f, 2.1f, paint)
             paint.color = Color.WHITE
             c.drawCircle(36f, 22.2f, 0.9f, paint)
 
-            // wing (seen from slightly below): lit leading edge
+            // wing + vortex streak off the tip
             paint.shader = lin(0f, 23.5f, 0f, 29.8f, Color.rgb(196, 208, 222), Color.rgb(108, 122, 142))
             c.drawPath(wing, paint)
+            paint.shader = lin(23f, 0f, -40f, 0f, Color.argb(110, 255, 255, 255), Color.argb(0, 255, 255, 255))
+            rect.set(-40f, 29.1f, 23f, 29.7f)
+            c.drawRect(rect, paint)
             paint.shader = null
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 0.5f
@@ -3132,41 +3288,84 @@ internal class PageContent(
             c.drawLine(66f, 24f, 42f, 23.6f, paint)
             paint.style = Paint.Style.FILL
 
-            // wingtip rail + missile (PL-5 style): flies off on tap, then reloads
+            // rail, and the missile while it is still on it
             paint.color = Color.rgb(52, 58, 68)
             rect.set(27f, 29.5f, 45f, 30.9f)
             c.drawRoundRect(rect, 0.5f, 0.5f, paint)
-            c.save()
-            c.translate(mOff, 0f)
-            if (mOff > 0f) {
-                // smoke trail + motor flame
-                paint.shader = lin(24f, 0f, 24f - Math.min(mOff * 1.1f, 140f), 0f, Color.argb(190, 255, 255, 255), Color.argb(0, 255, 255, 255))
-                rect.set(24f - Math.min(mOff * 1.1f, 140f), 31.5f, 24f, 32.7f)
-                c.drawRoundRect(rect, 0.6f, 0.6f, paint)
-                paint.shader = lin(24f, 0f, 14f, 0f, Color.rgb(255, 200, 90), Color.argb(0, 255, 90, 0))
-                rect.set(14f, 31.3f, 25f, 32.9f)
+            if (state == 0 || state == 3) drawMissile(c)
+            c.restore() // end jet transform
+
+            // ---- missile in flight (screen space) ----
+            if (state == 1) {
+                val rp = Math.toRadians(pitch.toDouble())
+                val lx = (37f - 50f) * sc
+                val ly = (32.2f - 19f) * sc
+                val sx = cx + (lx * Math.cos(rp) - ly * Math.sin(rp)).toFloat()
+                val sy = cy + (lx * Math.sin(rp) + ly * Math.cos(rp)).toFloat()
+                val tx = rx
+                val ty = ry
+                fun mx(u: Float): Float { val e = u * u * 0.8f + u * 0.2f; return sx + (tx - sx) * e }
+                fun my(u: Float): Float { val e = u * u * 0.8f + u * 0.2f; return sy + (ty - sy) * e - Math.sin(Math.PI * u).toFloat() * h * 0.08f }
+                val u = (t / 40f).coerceIn(0f, 1f)
+                for (k in 1..14) {
+                    val uu = u - k * 0.025f
+                    if (uu < 0f) break
+                    paint.color = Color.argb((180 * (1f - k / 15f)).toInt(), 255, 255, 255)
+                    c.drawCircle(mx(uu), my(uu), Math.max(0.6f, 2.6f - k * 0.14f) * d, paint)
+                }
+                val px = mx(u)
+                val py = my(u)
+                val u2 = Math.min(1f, u + 0.02f)
+                val ang = (Math.atan2((my(u2) - py).toDouble(), (mx(u2) - px).toDouble()) * 180.0 / Math.PI).toFloat()
+                val ms = sc * 0.8f
+                c.save()
+                c.translate(px, py)
+                c.rotate(ang)
+                c.scale(ms, ms)
+                c.translate(-37f, -32.2f)
+                paint.shader = lin(24f, 0f, 12f, 0f, Color.rgb(255, 205, 90), Color.argb(0, 255, 90, 0))
+                rect.set(12f, 31.2f, 25f, 33.2f)
                 c.drawOval(rect, paint)
                 paint.shader = null
+                drawMissile(c)
+                c.restore()
             }
-            paint.shader = lin(0f, 31f, 0f, 33.4f, Color.rgb(240, 244, 248), Color.rgb(150, 160, 174))
-            rect.set(24f, 31f, 50f, 33.4f)
-            c.drawRoundRect(rect, 1.1f, 1.1f, paint)
-            paint.shader = null
-            tmp.reset()
-            tmp.moveTo(50f, 31f); tmp.lineTo(57.5f, 32.2f); tmp.lineTo(50f, 33.4f); tmp.close()
-            paint.color = Color.rgb(60, 66, 78)
-            c.drawPath(tmp, paint)
-            paint.color = Color.rgb(200, 50, 44) // warning band
-            c.drawRect(43f, 31f, 44.6f, 33.4f, paint)
-            paint.color = Color.rgb(96, 106, 122) // fins
-            tmp.reset()
-            tmp.moveTo(24.5f, 31f); tmp.lineTo(22f, 29.2f); tmp.lineTo(28.5f, 31f); tmp.close()
-            tmp.moveTo(24.5f, 33.4f); tmp.lineTo(22f, 35.2f); tmp.lineTo(28.5f, 33.4f); tmp.close()
-            tmp.moveTo(45.5f, 31f); tmp.lineTo(44f, 29.8f); tmp.lineTo(48f, 31f); tmp.close()
-            tmp.moveTo(45.5f, 33.4f); tmp.lineTo(44f, 34.6f); tmp.lineTo(48f, 33.4f); tmp.close()
-            c.drawPath(tmp, paint)
-            c.restore()
-            c.restore() // end jet transform
+
+            // ---- explosion and falling wreck ----
+            if (state == 2) {
+                if (!captured) { hx = rx; hy = ry; captured = true }
+                // wreck tumbles down trailing black smoke and fire
+                val wx = hx + t * 0.9f * d
+                val wy = hy + t * t * 0.03f * d
+                for (k in 1..10) {
+                    val tt = t - k * 2.5f
+                    if (tt < 0f) break
+                    paint.color = Color.argb((150 * (1f - k / 11f)).toInt(), 40, 40, 44)
+                    c.drawCircle(hx + tt * 0.9f * d, hy + tt * tt * 0.03f * d, (4f + k * 0.6f) * d, paint)
+                }
+                drawRafale(c, wx, wy, rl, t * 3.2f, true, false)
+                paint.color = Color.argb(210, 255, 140, 40)
+                c.drawCircle(wx, wy, (3f + 1.5f * Math.sin(phase * 800.0).toFloat()) * d, paint)
+                // blast
+                if (t < 36f) {
+                    val f = t / 36f
+                    paint.color = Color.argb((220 * (1f - f)).toInt(), 255, 120, 30)
+                    c.drawCircle(hx, hy, (8f + t * 0.9f) * d, paint)
+                    paint.color = Color.argb((255 * (1f - f)).toInt(), 255, 235, 150)
+                    c.drawCircle(hx, hy, (3f + 9f * (1f - f)) * d, paint)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = 1.5f * d
+                    paint.color = Color.argb((200 * (1f - f)).toInt(), 255, 255, 255)
+                    c.drawCircle(hx, hy, (6f + t * 1.7f) * d, paint)
+                    for (k in 0..7) {
+                        val a = k * Math.PI / 4.0 + 0.3
+                        val r0 = (6f + t * 0.8f) * d
+                        val r1 = (10f + t * 1.6f) * d
+                        c.drawLine(hx + (Math.cos(a) * r0).toFloat(), hy + (Math.sin(a) * r0).toFloat(), hx + (Math.cos(a) * r1).toFloat(), hy + (Math.sin(a) * r1).toFloat(), paint)
+                    }
+                    paint.style = Paint.Style.FILL
+                }
+            }
 
             // ---- HUD ----
             val hc = Color.argb(205, 110, 255, 170)
@@ -3181,7 +3380,6 @@ internal class PageContent(
             c.drawLine(w - m, m, w - m - b, m, paint); c.drawLine(w - m, m, w - m, m + b, paint)
             c.drawLine(m, h - m, m + b, h - m, paint); c.drawLine(m, h - m, m, h - m - b, paint)
             c.drawLine(w - m, h - m, w - m - b, h - m, paint); c.drawLine(w - m, h - m, w - m, h - m - b, paint)
-            // flight path marker just ahead of the nose
             val fx = cx + len * 0.5f + 14f * d
             paint.strokeWidth = 1.1f * d
             c.drawCircle(fx, cy, 4.5f * d, paint)
@@ -3190,6 +3388,19 @@ internal class PageContent(
             c.drawLine(fx, cy - 4.5f * d, fx, cy - 8f * d, paint)
 
             if (h > 80f * d) {
+                // target brackets on the Rafale
+                if (state == 0 || state == 1) {
+                    val red = state == 1
+                    paint.color = if (red && ((phase * 120f).toInt() % 2 == 0)) Color.rgb(255, 90, 80) else if (red) hc else hc
+                    paint.strokeWidth = 1.2f * d
+                    val bx = rl * 0.5f + 5f * d
+                    val by = 11f * d
+                    val k = 5f * d
+                    c.drawLine(rx - bx, ry - by, rx - bx + k, ry - by, paint); c.drawLine(rx - bx, ry - by, rx - bx, ry - by + k, paint)
+                    c.drawLine(rx + bx, ry - by, rx + bx - k, ry - by, paint); c.drawLine(rx + bx, ry - by, rx + bx, ry - by + k, paint)
+                    c.drawLine(rx - bx, ry + by, rx - bx + k, ry + by, paint); c.drawLine(rx - bx, ry + by, rx - bx, ry + by - k, paint)
+                    c.drawLine(rx + bx, ry + by, rx + bx - k, ry + by, paint); c.drawLine(rx + bx, ry + by, rx + bx, ry + by - k, paint)
+                }
                 // scrolling speed / altitude tapes
                 val top = h * 0.24f
                 val range = h * 0.52f
@@ -3205,7 +3416,6 @@ internal class PageContent(
                     val y2c = if (y2 > top + range) y2 - range else y2
                     c.drawLine(w - m - 4f * d, y2c, w - m - 4f * d - tl, y2c, paint)
                 }
-                // readouts
                 paint.style = Paint.Style.FILL
                 paint.typeface = Typeface.MONOSPACE
                 paint.textSize = 9.5f * d
@@ -3222,21 +3432,22 @@ internal class PageContent(
                 c.drawText("MACH", m + 14f * d, h * 0.5f - 8f * d, paint)
                 paint.textAlign = Paint.Align.RIGHT
                 c.drawText("ALT FT", w - m - 14f * d, h * 0.5f - 8f * d, paint)
-                // heading on top, weapon status at the bottom
                 paint.textAlign = Paint.Align.CENTER
                 paint.textSize = 8.5f * d
                 paint.color = hc
                 c.drawText("HDG 270", w * 0.5f, m + 8f * d, paint)
-                if (mOff > 0f) {
-                    if (((phase * 90f).toInt() % 2) == 0) c.drawText("FOX-2  AWAY", w * 0.5f, h - m - 1f * d, paint)
-                } else {
-                    paint.color = hcDim
-                    c.drawText("PL-5  RDY", w * 0.5f, h - m - 1f * d, paint)
+                val blink = ((phase * 90f).toInt() % 2) == 0
+                when (state) {
+                    0 -> { paint.color = hcDim; c.drawText("PL-5 RDY  TAP TO FIRE", w * 0.5f, h - m - 1f * d, paint) }
+                    1 -> if (blink) c.drawText("FOX-2  AWAY", w * 0.5f, h - m - 1f * d, paint)
+                    2 -> if (blink) { paint.color = Color.rgb(255, 210, 90); c.drawText("SPLASH ONE RAFALE", w * 0.5f, h - m - 1f * d, paint) }
+                    else -> { paint.color = hcDim; c.drawText("RELOADING", w * 0.5f, h - m - 1f * d, paint) }
                 }
                 paint.textAlign = Paint.Align.LEFT
                 paint.typeface = Typeface.DEFAULT
             }
             paint.style = Paint.Style.FILL
+            paint.shader = null
             c.restore()
         }
     }
