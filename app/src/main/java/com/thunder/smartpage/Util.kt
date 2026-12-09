@@ -32,9 +32,12 @@ internal object Proto {
     const val SHOWING = 6    // out: int. Sync.
 
     const val PREPARE = 7    // build the (hidden) window ahead of the next swipe. Oneway.
+    const val OPEN_SEARCH = 8  // in: strong binder (callback), int centreX, int top, int width, int height of the home Search pill (screen px). Oneway.
+    const val CLOSE_SEARCH = 9 // in: int animated. Oneway.
 
     // page service -> launcher (callback binder)
     const val CB_PROGRESS = 1 // float 0..1
     const val CB_OPENED = 2
     const val CB_CLOSED = 3
+    const val CB_SEARCH = 4   // int: 0 = search is closing (show the home pill again), 2 = search window gone
 }

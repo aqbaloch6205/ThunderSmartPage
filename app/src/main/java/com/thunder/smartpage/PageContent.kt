@@ -40,6 +40,8 @@ import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Environment
 import android.os.StatFs
+import android.graphics.Outline
+import android.view.ViewOutlineProvider
 import android.media.AudioManager
 import android.provider.AlarmClock
 import android.provider.MediaStore
@@ -183,6 +185,11 @@ internal class PageContent(
     private var searchList: LinearLayout? = null
     private var searchEt: EditText? = null
     private var searchFromY = 0f
+    // search opened over the HOME screen (from the launcher's Search pill): pill rect (centreX, top, width, height) in screen px
+    private var searchExt: IntArray? = null
+    private var searchState: ((Int) -> Unit)? = null
+    private var revealAnim: ValueAnimator? = null
+    private var revealF = 1f
     private var firstMatch: AppEntry? = null
     private var waterOverlay: FrameLayout? = null
     private var topInsetPx = 0
@@ -202,6 +209,27 @@ internal class PageContent(
 
     /** True while the search page or the water settings are open (they own Back). */
     fun isSearching() = searching || waterOverlay != null || editing || sheetOverlay != null
+
+    /** The launcher's home Search pill was tapped: the same search page, but straight over the home screen (no page). */
+    fun openSearchOverHome(cx: Int, top: Int, w: Int, h: Int, state: (Int) -> Unit) {
+        if (searching) return
+        searchExt = intArrayOf(cx, top, w, h)
+        searchState = state
+        openSearch()
+        if (!searching) finishOverHome()
+    }
+
+    /** [animated] = the field shrinks back into the pill; otherwise the window is gone at once. */
+    fun closeSearchOverHome(animated: Boolean) {
+        if (searching) closeSearch(if (animated) 0 else 2) else if (searchExt != null) finishOverHome()
+    }
+
+    private fun finishOverHome() {
+        searchExt = null
+        val st = searchState
+        searchState = null
+        st?.invoke(2)
+    }
 
     /** Back: the search page / water settings close first. True if it was consumed here. */
     fun handleBack(): Boolean {
@@ -230,7 +258,9 @@ internal class PageContent(
         awPreviews.clear()
         pool.shutdownNow()
         searching = false
+        revealAnim?.cancel()
         searchWindows.toList().forEach { removeSearchWindow(it) }
+        if (searchExt != null) finishOverHome()
         try {
             (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(view.windowToken, 0)
         } catch (_: Throwable) {
@@ -566,6 +596,7 @@ internal class PageContent(
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             activity.startActivity(intent)
             close()
+            if (searchExt != null) closeSearch(1)
             true
         } catch (_: Throwable) {
             false
@@ -2350,18 +2381,25 @@ internal class PageContent(
      */
     private fun openSearch() {
         if (searching) return
-        val root = rootView ?: return
-        val pill = pillView ?: return
+        val ext = searchExt
+        val root = rootView
+        val pill = pillView
+        if (ext == null && (root == null || pill == null)) return
         searching = true
-        GlassLog.d("smart page: search page opened")
+        GlassLog.d("smart page: search page opened" + if (ext != null) " (over home)" else "")
         loadApps()
 
-        val rl = IntArray(2)
-        val pl = IntArray(2)
-        root.getLocationInWindow(rl)
-        pill.getLocationInWindow(pl)
         val barTop = topInsetPx + dpi(10f)
-        searchFromY = (pl[1] - rl[1] - barTop).toFloat()
+        if (ext == null) {
+            val rl = IntArray(2)
+            val pl = IntArray(2)
+            root!!.getLocationInWindow(rl)
+            pill!!.getLocationInWindow(pl)
+            searchFromY = (pl[1] - rl[1] - barTop).toFloat()
+        } else {
+            // centre of the field starts on the centre of the home pill
+            searchFromY = ext[1] + ext[3] / 2f - (barTop + dpi(52f) / 2f)
+        }
 
         // search is its own window: Back closes it, and the keyboard has a normal focused window to talk to
         val ov = object : FrameLayout(activity) {
@@ -2385,6 +2423,7 @@ internal class PageContent(
             setBackgroundColor(if (night) Color.argb(if (blur) 110 else 244, 14, 16, 22) else Color.argb(if (blur) 70 else 246, 232, 236, 244))
             alpha = 0f
             isClickable = true
+            if (ext != null) setOnClickListener { closeSearch() }
         }
         ov.addView(bg, FrameLayout.LayoutParams(-1, -1))
 
@@ -2465,14 +2504,18 @@ internal class PageContent(
         updateResults("")
 
         // the field glides up from the pill, the page fades in behind it, the results rise in
-        pill.animate().cancel()
-        pill.alpha = 0f
-        bubbleView?.alpha = 0f
-        bar.translationY = searchFromY
-        // the field stretches like liquid on the way up and settles with a small wobble
-        bar.scaleX = 0.9f
-        bar.scaleY = 1.18f
-        bar.animate().translationY(0f).scaleX(1f).scaleY(1f).setDuration(620).setInterpolator(Motion.spring).start()
+        if (ext == null) {
+            pill!!.animate().cancel()
+            pill.alpha = 0f
+            bubbleView?.alpha = 0f
+            bar.translationY = searchFromY
+            // the field stretches like liquid on the way up and settles with a small wobble
+            bar.scaleX = 0.9f
+            bar.scaleY = 1.18f
+            bar.animate().translationY(0f).scaleX(1f).scaleY(1f).setDuration(620).setInterpolator(Motion.spring).start()
+        } else {
+            morphFromPill(bar, ext)
+        }
         bg.animate().alpha(1f).setDuration(300).setInterpolator(ease).start()
         sv.translationY = dp(18f)
         sv.animate().alpha(1f).translationY(0f).setStartDelay(100).setDuration(560).setInterpolator(Motion.spring).start()
@@ -2484,7 +2527,8 @@ internal class PageContent(
         ov.postDelayed({ if (searching && imm?.isActive(et) != true) imm?.showSoftInput(et, 0) }, 420L)
     }
 
-    private fun closeSearch() {
+    /** [mode] 0 = animated (back into the pill / pill position), 1 = quick fade (an app is opening), 2 = gone at once. */
+    private fun closeSearch(mode: Int = 0) {
         if (!searching) return
         searching = false
         val ov = searchOverlay ?: return
@@ -2493,6 +2537,7 @@ internal class PageContent(
         val sv = searchScroll
         val pill = pillView
         val from = searchFromY
+        val ext = searchExt
         try {
             (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(searchEt?.windowToken ?: view.windowToken, 0)
         } catch (_: Throwable) {
@@ -2504,6 +2549,28 @@ internal class PageContent(
         searchScroll = null
         searchList = null
         searchEt = null
+        if (ext != null) {
+            // home pill shows again while the field is still shrinking into it
+            searchState?.invoke(0)
+            val done = {
+                revealAnim?.cancel()
+                removeSearchWindow(ov)
+                finishOverHome()
+            }
+            if (mode == 2) { done(); return }
+            if (mode == 1) {
+                ov.animate().alpha(0f).setDuration(160).withEndAction { done() }.start()
+                return
+            }
+            sv?.animate()?.alpha(0f)?.setStartDelay(0)?.setDuration(120)?.start()
+            if (bar != null) {
+                for (i in 0 until (bar as ViewGroup).childCount) bar.getChildAt(i).animate().alpha(0f).setStartDelay(0).setDuration(110).start()
+                revealTo(bar, 0f, 340L)
+                bar.animate().translationY(from).setStartDelay(0).setDuration(360).setInterpolator(ease).start()
+            }
+            bg?.animate()?.alpha(0f)?.setStartDelay(0)?.setDuration(300)?.withEndAction { done() }?.start() ?: done()
+            return
+        }
         sv?.animate()?.alpha(0f)?.setStartDelay(0)?.setDuration(130)?.start()
         bar?.animate()?.translationY(from)?.setDuration(340)?.setInterpolator(ease)?.start()
         pill?.animate()?.alpha(1f)?.setStartDelay(200)?.setDuration(160)?.start()
@@ -2516,6 +2583,60 @@ internal class PageContent(
             removeSearchWindow(ov)
             pill?.alpha = 1f
             bubbleView?.alpha = 1f
+        }
+    }
+
+    // ---- over the home screen: the Search pill grows into the field (container transform)
+
+    /**
+     * The field is clipped to a rounded rect that starts as the home pill (same centre, same size) and grows to the full field
+     * while the field itself glides up with a spring; its content fades in once there is room. No scaling, so the corners and the
+     * text never distort.
+     */
+    private fun morphFromPill(bar: View, ext: IntArray) {
+        val screenW = activity.resources.displayMetrics.widthPixels
+        val barW = (screenW - dpi(32f)).toFloat()
+        val barH = dpi(52f).toFloat()
+        val pillW = ext[2].toFloat().coerceIn(dpi(60f).toFloat(), barW)
+        val pillH = ext[3].toFloat().coerceIn(dpi(30f).toFloat(), barH)
+        val cx = ext[0] - dpi(16f).toFloat()
+        val l0 = cx - pillW / 2f
+        val r0 = cx + pillW / 2f
+        val t0 = (barH - pillH) / 2f
+        val b0 = t0 + pillH
+        bar.clipToOutline = true
+        bar.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, o: Outline) {
+                val f = revealF
+                val l = l0 * (1f - f)
+                val r = r0 + (barW - r0) * f
+                val t = t0 * (1f - f)
+                val b = b0 + (barH - b0) * f
+                o.setRoundRect(l.toInt(), t.toInt(), r.toInt(), b.toInt(), (b - t) / 2f)
+            }
+        }
+        revealF = 0f
+        bar.invalidateOutline()
+        bar.translationY = searchFromY
+        bar.animate().translationY(0f).setStartDelay(0).setDuration(620).setInterpolator(Motion.spring).start()
+        revealTo(bar, 1f, 420L)
+        if (bar is ViewGroup) for (i in 0 until bar.childCount) {
+            val c = bar.getChildAt(i)
+            c.alpha = 0f
+            c.animate().alpha(1f).setStartDelay(120).setDuration(240).setInterpolator(ease).start()
+        }
+    }
+
+    private fun revealTo(bar: View, target: Float, ms: Long) {
+        revealAnim?.cancel()
+        revealAnim = ValueAnimator.ofFloat(revealF, target).apply {
+            duration = ms
+            interpolator = ease
+            addUpdateListener {
+                revealF = it.animatedValue as Float
+                bar.invalidateOutline()
+            }
+            start()
         }
     }
 

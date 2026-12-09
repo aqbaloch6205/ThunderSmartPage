@@ -88,7 +88,7 @@ internal class OverlayController(private val service: Service) {
     /** Builds the window ahead of time and keeps it GONE, so a swipe only has to show it. */
     fun prepare() {
         main.removeCallbacks(warm)
-        if (root != null) return
+        if (root != null || searchContent != null) return
         if (prepared != null && !dirty && System.currentTimeMillis() - preparedAt < 60_000L) return
         discard()
         val display = service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
@@ -138,12 +138,67 @@ internal class OverlayController(private val service: Service) {
 
     /** Everything away, including the hidden window. */
     fun reset() {
+        closeSearch(false)
         close(false)
         main.removeCallbacks(warm)
         discard()
     }
 
+    // ------------------------------------------------------------------ home Search pill -> search only (no page)
+
+    private var searchCb: IBinder? = null
+    private var searchDeath: IBinder.DeathRecipient? = null
+    private var searchContent: PageContent? = null
+
+    /** The launcher's Search pill was tapped: its search opens straight over the home screen, growing out of the pill. */
+    fun openSearch(cb: IBinder?, cx: Int, top: Int, w: Int, h: Int) {
+        if (root != null || searchContent != null) { pingSearchGone(cb); return } // the page has its own search
+        main.removeCallbacks(warm)
+        if (prepared == null) prepare()
+        val r = prepared
+        if (r == null) { pingSearchGone(cb); return }
+        searchCb = cb
+        try {
+            searchDeath = IBinder.DeathRecipient { main.post { closeSearch(false) } }.also { cb?.linkToDeath(it, 0) }
+        } catch (_: Throwable) { }
+        searchContent = r.content
+        r.content.openSearchOverHome(cx, top, w, h) { state -> onSearchState(state) }
+    }
+
+    fun closeSearch(animated: Boolean) {
+        val c = searchContent ?: return
+        c.closeSearchOverHome(animated)
+    }
+
+    private fun onSearchState(state: Int) {
+        notifySearch(searchCb, state)
+        if (state == 2) {
+            val dr = searchDeath
+            if (dr != null) try { searchCb?.unlinkToDeath(dr, 0) } catch (_: Throwable) { }
+            searchDeath = null
+            searchCb = null
+            searchContent = null
+            dirty = true // the next swipe gets fresh numbers
+        }
+    }
+
+    fun pingSearchGone(cb: IBinder?) = notifySearch(cb, 2)
+
+    private fun notifySearch(cb: IBinder?, state: Int) {
+        cb ?: return
+        val data = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(Proto.CB_DESCRIPTOR)
+            data.writeInt(state)
+            cb.transact(Proto.CB_SEARCH, data, null, IBinder.FLAG_ONEWAY)
+        } catch (_: Throwable) {
+        } finally {
+            data.recycle()
+        }
+    }
+
     fun begin(cb: IBinder?) {
+        closeSearch(false)
         if (root != null) close(false)
         callback = cb
         try {
