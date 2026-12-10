@@ -133,12 +133,10 @@ class HomeWidgetProvider : AppWidgetProvider() {
     private fun clockViews(ctx: Context, center: Boolean): RemoteViews {
         val night = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val primary = if (night) Color.WHITE else Color.rgb(27, 28, 32)
-        val soft = Color.argb(179, Color.red(primary), Color.green(primary), Color.blue(primary))
         val rv = RemoteViews(ctx.packageName, if (center) R.layout.thunder_home_clock_center else R.layout.thunder_home_clock_left)
+        rv.setTextColor(R.id.hw_week, primary)
+        rv.setTextColor(R.id.hw_time, primary)
         rv.setTextColor(R.id.hw_date, primary)
-        rv.setTextColor(R.id.hw_hh, primary)
-        rv.setTextColor(R.id.hw_colon, soft)
-        rv.setTextColor(R.id.hw_mm, soft)
         val open = PendingIntent.getActivity(
             ctx, 0, Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

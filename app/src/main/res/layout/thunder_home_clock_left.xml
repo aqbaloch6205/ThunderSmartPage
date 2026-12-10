@@ -9,46 +9,33 @@
     android:paddingEnd="8dp">
 
     <TextClock
+        android:id="@+id/hw_week"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFamily="sans-serif"
+        android:format12Hour="EEEE"
+        android:format24Hour="EEEE"
+        android:includeFontPadding="false"
+        android:textSize="36sp" />
+
+    <TextClock
+        android:id="@+id/hw_time"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="-6dp"
+        android:fontFamily="sans-serif-light"
+        android:format12Hour="hh:mm"
+        android:format24Hour="HH:mm"
+        android:includeFontPadding="false"
+        android:textSize="96sp" />
+
+    <TextClock
         android:id="@+id/hw_date"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:format12Hour="EEE, MMM d"
-        android:format24Hour="EEE, MMM d"
+        android:fontFamily="sans-serif"
+        android:format12Hour="MMM d"
+        android:format24Hour="MMM d"
         android:includeFontPadding="false"
-        android:textSize="16sp" />
-
-    <LinearLayout
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal">
-
-        <TextClock
-            android:id="@+id/hw_hh"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:format12Hour="hh"
-            android:format24Hour="HH"
-            android:includeFontPadding="false"
-            android:textSize="64sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/hw_colon"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:includeFontPadding="false"
-            android:text=":"
-            android:textSize="64sp"
-            android:textStyle="bold" />
-
-        <TextClock
-            android:id="@+id/hw_mm"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:format12Hour="mm"
-            android:format24Hour="mm"
-            android:includeFontPadding="false"
-            android:textSize="64sp"
-            android:textStyle="bold" />
-    </LinearLayout>
+        android:textSize="20sp" />
 </LinearLayout>

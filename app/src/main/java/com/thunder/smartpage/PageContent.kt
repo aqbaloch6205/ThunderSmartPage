@@ -885,6 +885,7 @@ internal class PageContent(
 
     /** ColorOS 17 style fluid clock: date line, big two-tone time (hour solid, minutes softer). No card, the page shows through. */
     private fun premiumClockCard(center: Boolean): View {
+        // OnePlus / ColorOS style: weekday on top, a big light time, the date under it
         val c = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpi(6f), dpi(4f), dpi(6f), dpi(4f))
@@ -892,29 +893,20 @@ internal class PageContent(
             tag = 4
             if (center) gravity = Gravity.CENTER_HORIZONTAL
         }
-        val shadow = Color.argb(if (night) 90 else 40, 0, 0, 0)
-        fun clockText(f12: String, f24: String, color: Int, sp: Float, bold: Boolean) = android.widget.TextClock(activity).apply {
+        val shadow = Color.argb(if (night) 70 else 30, 0, 0, 0)
+        fun clockText(f12: String, f24: String, sp: Float, family: String) = android.widget.TextClock(activity).apply {
             format12Hour = f12
             format24Hour = f24
-            setTextColor(color)
+            setTextColor(primary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
             includeFontPadding = false
-            typeface = Typeface.create("sans-serif-medium", if (bold) Typeface.BOLD else Typeface.NORMAL)
-            letterSpacing = if (bold) -0.03f else 0.02f
-            setShadowLayer(dp(8f), 0f, dp(2f), shadow)
+            typeface = Typeface.create(family, Typeface.NORMAL)
+            setShadowLayer(dp(6f), 0f, dp(1f), shadow)
+            if (center) gravity = Gravity.CENTER_HORIZONTAL
         }
-        val soft = Color.argb(179, Color.red(primary), Color.green(primary), Color.blue(primary))
-        c.addView(clockText("EEE, MMM d", "EEE, MMM d", primary, 16f, false).apply { if (center) gravity = Gravity.CENTER_HORIZONTAL }, lp())
-        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; if (center) gravity = Gravity.CENTER_HORIZONTAL }
-        row.addView(clockText("hh", "HH", primary, 76f, true))
-        row.addView(label(":", 76f, soft).apply {
-            includeFontPadding = false
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setShadowLayer(dp(8f), 0f, dp(2f), shadow)
-            setPadding(dpi(1f), 0, dpi(1f), 0)
-        })
-        row.addView(clockText("mm", "mm", soft, 76f, true))
-        c.addView(row, lp())
+        c.addView(clockText("EEEE", "EEEE", 36f, "sans-serif"), lp())
+        c.addView(clockText("hh:mm", "HH:mm", 96f, "sans-serif-light"), lp().apply { topMargin = -dpi(6f) })
+        c.addView(clockText("MMM d", "MMM d", 20f, "sans-serif"), lp())
         c.setOnClickListener { launch(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
         return c
     }
@@ -2166,7 +2158,9 @@ internal class PageContent(
 
         fun pageTiles(): List<TileSpec> {
             val off = layoutOff()
-            return layoutOrder().filter { it in off }.map { id ->
+            // over home every Thunder widget can be put on the home screen (again, any number of times); on the page only the ones switched off
+            val ids = if (overHome) catalog.map { it.id } else layoutOrder().filter { it in off }
+            return ids.map { id ->
                 val w = catalog.first { it.id == id }
                 TileSpec(
                     w.title,
