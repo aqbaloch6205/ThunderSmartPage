@@ -48,6 +48,9 @@ internal class HomeCards(private val service: Service) {
 
     private fun create(widgetId: Int, token: IBinder, displayId: Int, w: Int, h: Int): SurfaceControlViewHost.SurfacePackage? {
         release(widgetId)
+        // only the picture widgets get a live card (the liquid glass clock draws itself)
+        val provider = android.appwidget.AppWidgetManager.getInstance(service).getAppWidgetInfo(widgetId)?.provider
+        if (provider != null && provider.className != HomeWidgetProvider::class.java.name) return null
         val type = HomeWidgetProvider.typeFor(service, widgetId) ?: return null
         val display = (service.getSystemService(DisplayManager::class.java))?.getDisplay(displayId) ?: return null
         val ctx = service.createDisplayContext(display)

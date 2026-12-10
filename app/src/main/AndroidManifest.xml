@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- host Android widgets on the page without asking the person for each one -->
     <uses-permission android:name="android.permission.BIND_APPWIDGET" />
+    <!-- liquid glass clock: the minute flips on time -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 
     <application
         android:icon="@mipmap/ic_launcher"
@@ -47,6 +49,22 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/premium_clock_center_info" />
         </receiver>
+        <!-- Liquid glass clock: glass digits worked out against the wallpaper behind the widget (engine reports where it sits) -->
+        <receiver
+            android:name=".LiquidGlassClockWidget"
+            android:exported="true"
+            android:label="@string/glass_clock_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.LOCALE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/glass_clock_info" />
+        </receiver>
+
         <receiver
     android:name=".HomeWidgetProvider"
     android:exported="true"

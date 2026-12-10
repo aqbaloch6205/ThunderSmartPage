@@ -44,3 +44,11 @@ Three scenes, switched with the dots (bottom right of the card); the speaker ico
 Cinematic camera: slow drift, push-in on the shot, follow + dutch tilt; the JF-17 does a full 360 barrel roll on every flare break.
 Sound is synthesized (no files): looping engine bed, launch, lock tone, RWR chirps, flare dispenser, radio click/squelch, boom, air-burst,
 doppler flyby, afterburner, radar ping, crackles, cinematic hit, riser, rumble, chime. The engine loop stops when the widget is not visible.
+
+## Liquid glass clock (widget)
+Stock widget picker -> "Liquid glass clock" (4x2, resizable). Time + date are slabs of liquid glass over the home wallpaper: same
+recipe as the engine's lockscreen clock (ClockGlassShader: edge refraction with RGB dispersion, softened edge samples, two-sided
+specular rim, white glyph tint) plus a soft contact shadow. It is worked out once a minute in `LiquidGlassClockWidget.kt`
+(CPU, glyph pixels only) and flips exactly on the minute (`USE_EXACT_ALARM`); nothing is drawn while the screen is off.
+The engine (`ThunderHomeCards.reportGlassClocks`) tells the widget where it sits and how far the wallpaper is scrolled, so the
+glass bends the part of the wallpaper that is really behind it. Live wallpaper / no wallpaper access: a gradient in the wallpaper's colours.
