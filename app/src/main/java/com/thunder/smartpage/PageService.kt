@@ -19,10 +19,12 @@ class PageService : Service() {
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var overlay: OverlayController
+    private lateinit var cards: HomeCards
 
     override fun onCreate() {
         super.onCreate()
         overlay = OverlayController(this)
+        cards = HomeCards(this)
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -35,6 +37,7 @@ class PageService : Service() {
 
     override fun onDestroy() {
         overlay.reset()
+        cards.releaseAll()
         super.onDestroy()
     }
 
@@ -67,7 +70,7 @@ class PageService : Service() {
 
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code < Proto.BEGIN || code > Proto.CLOSE_PICKER) return super.onTransact(code, data, reply, flags)
+            if (code < Proto.BEGIN || code > Proto.RELEASE_CARD) return super.onTransact(code, data, reply, flags)
             if (!callerAllowed()) {
                 GlassLog.e("refused caller uid ${getCallingUid()}")
                 reply?.writeNoException()
@@ -120,6 +123,26 @@ class PageService : Service() {
                 Proto.CLOSE_PICKER -> {
                     val animated = data.readInt() != 0
                     main.post { overlay.closePicker(animated) }
+                }
+                Proto.ATTACH_CARD -> {
+                    val id = data.readInt()
+                    val token = data.readStrongBinder()
+                    val display = data.readInt()
+                    val w = data.readInt()
+                    val h = data.readInt()
+                    val pkg = cards.attach(id, token, display, w, h)
+                    reply?.writeNoException()
+                    if (pkg == null) reply?.writeInt(0) else { reply?.writeInt(1); reply?.writeParcelable(pkg, 0) }
+                }
+                Proto.RESIZE_CARD -> {
+                    val id = data.readInt()
+                    val w = data.readInt()
+                    val h = data.readInt()
+                    main.post { cards.resize(id, w, h) }
+                }
+                Proto.RELEASE_CARD -> {
+                    val id = data.readInt()
+                    main.post { cards.release(id) }
                 }
                 Proto.SHOWING -> {
                     reply?.writeNoException()

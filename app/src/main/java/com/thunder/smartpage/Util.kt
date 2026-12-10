@@ -36,6 +36,9 @@ internal object Proto {
     const val CLOSE_SEARCH = 9 // in: int animated. Oneway.
     const val OPEN_PICKER = 10  // in: strong binder (callback). Opens the "Add widget" picker over the home screen. Oneway.
     const val CLOSE_PICKER = 11 // in: int animated. Oneway.
+    const val ATTACH_CARD = 12  // in: int widgetId, strong binder hostToken, int displayId, int w, int h. out: int 1 + SurfacePackage, or 0. Sync.
+    const val RESIZE_CARD = 13  // in: int widgetId, int w, int h. Oneway.
+    const val RELEASE_CARD = 14 // in: int widgetId. Oneway.
 
     // page service -> launcher (callback binder)
     const val CB_PROGRESS = 1 // float 0..1

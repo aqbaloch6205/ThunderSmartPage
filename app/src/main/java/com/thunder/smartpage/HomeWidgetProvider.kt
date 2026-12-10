@@ -206,6 +206,9 @@ class HomeWidgetProvider : AppWidgetProvider() {
             prefs(ctx).edit().putString(KEY_PENDING, type).putLong(KEY_PENDING_AT, System.currentTimeMillis()).apply()
         }
 
+        /** The card of widget [id] (a widget without one takes the pending choice). */
+        fun typeFor(ctx: Context, id: Int): String? = typeOf(ctx, id, true)
+
         fun clearPending(ctx: Context) {
             prefs(ctx).edit().remove(KEY_PENDING).remove(KEY_PENDING_AT).apply()
         }

@@ -2495,6 +2495,14 @@ internal class PageContent(
         }, 1100L)
     }
 
+    /** Home widgets, live: the real card [id], with its animations started. For an instance made with snap = true. */
+    fun liveCard(id: String): View? {
+        val v = try { buildWidget(id) } catch (t: Throwable) { GlassLog.e("home widget: building $id failed", t); null } ?: return null
+        starters.forEachIndexed { i, st -> try { st(120L + i * 60L) } catch (_: Throwable) { } }
+        toggles.forEach { try { it.refresh() } catch (_: Throwable) { } }
+        return v
+    }
+
     /** Puts [id] on the page: at the end ([at] < 0) or in front of the card now in slot [at]. */
     private fun placeInOrder(id: String, at: Int) {
         val order = layoutOrder()
