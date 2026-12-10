@@ -7,6 +7,9 @@ import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.Gravity
 import android.view.SurfaceControlViewHost
 import android.view.View
@@ -21,7 +24,7 @@ import java.util.concurrent.TimeUnit
  */
 internal class HomeCards(private val service: Service) {
 
-    private class Card(val host: SurfaceControlViewHost, val content: PageContent)
+    private class Card(val host: SurfaceControlViewHost, val content: PageContent, val root: View)
 
     private val main = Handler(Looper.getMainLooper())
     private val cards = HashMap<Int, Card>() // main thread only
@@ -58,13 +61,24 @@ internal class HomeCards(private val service: Service) {
         frame.addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL))
         val host = SurfaceControlViewHost(ctx, display, token)
         host.setView(frame, w, h)
-        cards[widgetId] = Card(host, content)
+        cards[widgetId] = Card(host, content, frame)
         GlassLog.i("home card $widgetId ($type) ${w}x$h")
         return host.surfacePackage
     }
 
     fun resize(widgetId: Int, w: Int, h: Int) {
         try { cards[widgetId]?.host?.relayout(w, h) } catch (t: Throwable) { GlassLog.e("home card resize failed", t) }
+    }
+
+    /** A tap the launcher saw on the widget: played into the card as a down + up. */
+    fun tap(widgetId: Int, x: Float, y: Float) {
+        val root = cards[widgetId]?.root ?: return
+        val t = SystemClock.uptimeMillis()
+        for ((action, time) in listOf(MotionEvent.ACTION_DOWN to t, MotionEvent.ACTION_UP to t + 40)) {
+            val e = MotionEvent.obtain(t, time, action, x, y, 0)
+            e.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { root.dispatchTouchEvent(e) } catch (err: Throwable) { GlassLog.e("home card tap failed", err) } finally { e.recycle() }
+        }
     }
 
     fun release(widgetId: Int) {

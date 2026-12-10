@@ -39,6 +39,7 @@ internal object Proto {
     const val ATTACH_CARD = 12  // in: int widgetId, strong binder hostToken, int displayId, int w, int h. out: int 1 + SurfacePackage, or 0. Sync.
     const val RESIZE_CARD = 13  // in: int widgetId, int w, int h. Oneway.
     const val RELEASE_CARD = 14 // in: int widgetId. Oneway.
+    const val TAP_CARD = 15     // in: int widgetId, float x, float y (card px). Oneway.
 
     // page service -> launcher (callback binder)
     const val CB_PROGRESS = 1 // float 0..1

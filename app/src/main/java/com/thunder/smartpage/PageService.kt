@@ -70,7 +70,7 @@ class PageService : Service() {
 
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-            if (code < Proto.BEGIN || code > Proto.RELEASE_CARD) return super.onTransact(code, data, reply, flags)
+            if (code < Proto.BEGIN || code > Proto.TAP_CARD) return super.onTransact(code, data, reply, flags)
             if (!callerAllowed()) {
                 GlassLog.e("refused caller uid ${getCallingUid()}")
                 reply?.writeNoException()
@@ -143,6 +143,12 @@ class PageService : Service() {
                 Proto.RELEASE_CARD -> {
                     val id = data.readInt()
                     main.post { cards.release(id) }
+                }
+                Proto.TAP_CARD -> {
+                    val id = data.readInt()
+                    val x = data.readFloat()
+                    val y = data.readFloat()
+                    main.post { cards.tap(id, x, y) }
                 }
                 Proto.SHOWING -> {
                     reply?.writeNoException()
