@@ -43,5 +43,17 @@ internal object Proto {
     const val CB_CLOSED = 3
     const val CB_SEARCH = 4   // int: 0 = search is closing (show the home pill again), 2 = search window gone
     const val CB_PICKER = 5   // int: 2 = picker window gone
-    const val CB_PICKER_ADD = 6 // string flattened provider ComponentName, int hasUser, [UserHandle]: put this Android widget on the home screen
+    const val CB_PICKER_ADD = 6 // string flattened provider ComponentName, int hasUser, [UserHandle], int spanX, int spanY (0 = from the provider): put this widget on the home screen
+}
+
+/** Home screen size (cells) of each Thunder widget when it is put on a launcher page. */
+internal object HomeWidgetSpecs {
+    private val spans = mapOf(
+        "toggles" to (4 to 2), "today" to (2 to 2), "recent" to (4 to 1), "water" to (2 to 2), "battery" to (2 to 2),
+        "storage" to (4 to 2), "clock" to (4 to 2), "oemclock" to (4 to 2), "oemclockc" to (4 to 2), "month" to (4 to 3),
+        "volume" to (4 to 2), "stopwatch" to (4 to 2), "jf17" to (4 to 3), "network" to (2 to 2), "worldclock" to (4 to 2),
+        "focus" to (4 to 2), "hijri" to (2 to 2)
+    )
+
+    fun spanOf(id: String): Pair<Int, Int> = spans[id] ?: (4 to 2)
 }

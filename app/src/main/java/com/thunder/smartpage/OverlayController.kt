@@ -218,7 +218,7 @@ internal class OverlayController(private val service: Service) {
             pickerDeath = IBinder.DeathRecipient { main.post { closePicker(false) } }.also { cb?.linkToDeath(it, 0) }
         } catch (_: Throwable) { }
         pickerContent = r.content
-        r.content.openPickerOverHome({ state -> onPickerState(state) }, { provider, user -> notifyPickerAdd(pickerCb, provider, user) })
+        r.content.openPickerOverHome({ state -> onPickerState(state) }, { provider, user -> notifyPickerAdd(pickerCb, provider, user, 0, 0) }, { id, sx, sy -> addThunderToHome(id, sx, sy) })
     }
 
     fun closePicker(animated: Boolean) {
@@ -240,14 +240,25 @@ internal class OverlayController(private val service: Service) {
 
     fun pingPickerGone(cb: IBinder?) = notifyPicker(cb, 2)
 
+    /** A Thunder widget was chosen over home: the launcher binds our HomeWidgetProvider with the card's size, and the next widget id that
+     *  shows up gets this card. False if the launcher could not be told. */
+    private fun addThunderToHome(id: String, spanX: Int, spanY: Int): Boolean {
+        HomeWidgetProvider.setPending(service, id)
+        val ok = notifyPickerAdd(pickerCb, ComponentName(service, HomeWidgetProvider::class.java), null, spanX, spanY)
+        if (!ok) HomeWidgetProvider.clearPending(service)
+        return ok
+    }
+
     /** An Android widget was chosen over home: the launcher places it on its own pages. False if it could not be told. */
-    private fun notifyPickerAdd(cb: IBinder?, provider: ComponentName, user: UserHandle?): Boolean {
+    private fun notifyPickerAdd(cb: IBinder?, provider: ComponentName, user: UserHandle?, spanX: Int, spanY: Int): Boolean {
         cb ?: return false
         val data = Parcel.obtain()
         return try {
             data.writeInterfaceToken(Proto.CB_DESCRIPTOR)
             data.writeString(provider.flattenToString())
             if (user != null) { data.writeInt(1); data.writeParcelable(user, 0) } else data.writeInt(0)
+            data.writeInt(spanX) // 0 = the launcher works the size out from the provider (Android widgets)
+            data.writeInt(spanY)
             cb.transact(Proto.CB_PICKER_ADD, data, null, IBinder.FLAG_ONEWAY)
             true
         } catch (_: Throwable) {

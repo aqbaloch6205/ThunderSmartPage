@@ -82,6 +82,7 @@ internal class PageContent(
     private val insetBottom: Int,
     private val blur: Boolean,
     private val recentPkgs: List<String>,
+    private val snap: Boolean = false, // true = only a card factory for home widget pictures: no page is built
     private val close: () -> Unit
 ) {
     private val density = activity.resources.displayMetrics.density
@@ -195,6 +196,7 @@ internal class PageContent(
     private var pickerHost: FrameLayout? = null
     private var pickerState: ((Int) -> Unit)? = null
     private var pickerAdd: ((ComponentName, android.os.UserHandle?) -> Boolean)? = null
+    private var pickerAddThunder: ((String, Int, Int) -> Boolean)? = null
     private var revealAnim: ValueAnimator? = null
     private var revealF = 1f
     private var firstMatch: AppEntry? = null
@@ -204,7 +206,7 @@ internal class PageContent(
 
     private val searchWindows = ArrayList<View>()
 
-    val view: View = build()
+    val view: View = if (snap) View(activity) else build()
 
     // ---- public
 
@@ -232,7 +234,7 @@ internal class PageContent(
     }
 
     /** Home edit bar -> Widgets: the same "Add widget" sheet, in a window of its own over the home screen. [state] gets 2 when it is gone. */
-    fun openPickerOverHome(state: (Int) -> Unit, add: (ComponentName, android.os.UserHandle?) -> Boolean) {
+    fun openPickerOverHome(state: (Int) -> Unit, add: (ComponentName, android.os.UserHandle?) -> Boolean, addThunder: (String, Int, Int) -> Boolean) {
         if (pickerHost != null || sheetOverlay != null || searching) { state(2); return }
         val host = object : FrameLayout(activity) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -249,6 +251,7 @@ internal class PageContent(
         pickerHost = host
         pickerState = state
         pickerAdd = add
+        pickerAddThunder = addThunder
         GlassLog.d("smart page: widget picker opened over home")
         showAddSheet()
         if (sheetOverlay == null) endPicker()
@@ -269,6 +272,7 @@ internal class PageContent(
         val st = pickerState
         pickerState = null
         pickerAdd = null
+        pickerAddThunder = null
         st?.invoke(2)
     }
 
@@ -2084,7 +2088,7 @@ internal class PageContent(
             LinearLayout.LayoutParams(dpi(36f), dpi(4f)).apply { gravity = Gravity.CENTER_HORIZONTAL }
         )
         sheet.addView(label("Add widget", 22f, primary, true), lp().apply { topMargin = dpi(16f); marginStart = dpi(4f) })
-        sheet.addView(label(if (overHome) "Android widgets go on your home screen, Thunder widgets on the Smart page" else "Tap to add, or hold a widget and drag it onto your page", 13.5f, secondary), lp().apply { topMargin = dpi(2f); marginStart = dpi(4f); bottomMargin = dpi(12f) })
+        sheet.addView(label(if (overHome) "Tap a widget to put it on your home screen" else "Tap to add, or hold a widget and drag it onto your page", 13.5f, secondary), lp().apply { topMargin = dpi(2f); marginStart = dpi(4f); bottomMargin = dpi(12f) })
 
         val tileBg = if (night) Color.argb(46, 255, 255, 255) else Color.argb(150, 255, 255, 255)
         val grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -2448,13 +2452,47 @@ internal class PageContent(
     private fun addWidgetFromSheet(id: String, at: Int = -1) {
         if (pickerHost != null) {
             if (sheetOverlay == null) return
-            // Thunder widgets are drawn by this app, not Android widgets: the home screen can't host them, they live on the Smart page
+            // over home: the widget goes onto the home screen as a real Android widget (see HomeWidgetProvider): a live clock, or a
+            // picture of the card that is redrawn now and then
+            val send = pickerAddThunder
+            val span = HomeWidgetSpecs.spanOf(id)
+            if (send != null && send(id, span.first, span.second)) {
+                closeAddSheet()
+                return
+            }
+            // the launcher could not be reached: keep it on the Smart page instead of losing the tap
             try { android.widget.Toast.makeText(activity, "Added to the Smart page", android.widget.Toast.LENGTH_SHORT).show() } catch (_: Throwable) { }
         }
         placeInOrder(id, at)
         closeAddSheet()
         populate(false, id)
         if (at < 0) scrollView?.let { sv -> sv.postDelayed({ sv.smoothScrollTo(0, pageCol?.height ?: 0) }, 120L) }
+    }
+
+    /**
+     * Home widgets: draws the card [id] off-screen at [widthPx] and hands the picture over once the count-ups and bars have
+     * reached their end values. Only for an instance made with snap = true. [done] gets null if the card could not be built.
+     */
+    fun snapshotCard(id: String, widthPx: Int, done: (android.graphics.Bitmap?) -> Unit) {
+        val v = try { buildWidget(id) } catch (t: Throwable) { GlassLog.e("home widget: building $id failed", t); null }
+        if (v == null) { done(null); return }
+        starters.forEach { try { it(0L) } catch (_: Throwable) { } }
+        ui.postDelayed({
+            try {
+                v.measure(
+                    View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
+                val h = v.measuredHeight.coerceAtLeast(1)
+                v.layout(0, 0, widthPx, h)
+                val bmp = android.graphics.Bitmap.createBitmap(widthPx, h, android.graphics.Bitmap.Config.ARGB_8888)
+                v.draw(Canvas(bmp))
+                done(bmp)
+            } catch (t: Throwable) {
+                GlassLog.e("home widget: drawing $id failed", t)
+                done(null)
+            }
+        }, 1100L)
     }
 
     /** Puts [id] on the page: at the end ([at] < 0) or in front of the card now in slot [at]. */
