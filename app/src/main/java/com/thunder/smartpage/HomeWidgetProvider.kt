@@ -186,6 +186,7 @@ class HomeWidgetProvider : AppWidgetProvider() {
     companion object {
         private const val PREFS = "thunder_glass_smart"
         private const val KEY_TYPE = "hw_type_"
+        private const val DEFAULT_TYPE = "oemclockc"
         private const val KEY_PENDING = "hw_pending"
         private const val KEY_PENDING_AT = "hw_pending_at"
         private const val PENDING_MAX_AGE = 2 * 60_000L
@@ -216,8 +217,12 @@ class HomeWidgetProvider : AppWidgetProvider() {
             val p = prefs(ctx)
             p.getString(KEY_TYPE + id, null)?.let { return it }
             if (!assign) return null
-            val pending = p.getString(KEY_PENDING, null) ?: return null
-            if (System.currentTimeMillis() - p.getLong(KEY_PENDING_AT, 0L) > PENDING_MAX_AGE) return null
+            val pending = p.getString(KEY_PENDING, null)
+            if (pending == null || System.currentTimeMillis() - p.getLong(KEY_PENDING_AT, 0L) > PENDING_MAX_AGE) {
+                // no card was picked: this widget was placed by the launcher's default layout (first start), so it is the OEM clock
+                p.edit().putString(KEY_TYPE + id, DEFAULT_TYPE).apply()
+                return DEFAULT_TYPE
+            }
             p.edit().putString(KEY_TYPE + id, pending).remove(KEY_PENDING).remove(KEY_PENDING_AT).apply()
             return pending
         }
