@@ -111,6 +111,7 @@ internal class PageContent(
         Widget("clock", "Clock", "Large time with your time zone", Glyph.CLOCK, Color.rgb(0, 150, 160), false),
         Widget("oemclock", "Premium clock (left)", "ColorOS 17 style fluid clock: big two-tone time and date", Glyph.CLOCK, Color.rgb(88, 120, 255), false),
         Widget("oemclockc", "Premium clock (center)", "Same fluid clock, centered", Glyph.CLOCK, Color.rgb(120, 90, 255), false),
+        Widget("glassclock", "Liquid glass clock", "Time and date made of liquid glass over your wallpaper", Glyph.CLOCK, Color.rgb(90, 170, 255), false),
         Widget("month", "Month calendar", "This month at a glance", Glyph.CALENDAR, Color.rgb(88, 86, 214), false),
         Widget("volume", "Volume", "Media, ringtone and alarm sliders", Glyph.VOLUME, Color.rgb(255, 45, 85), false),
         Widget("stopwatch", "Stopwatch", "Start, pause and reset", Glyph.TIMER, Color.rgb(175, 82, 222), false),
@@ -519,6 +520,7 @@ internal class PageContent(
         "clock" -> clockCard()
         "oemclock" -> premiumClockCard(false)
         "oemclockc" -> premiumClockCard(true)
+        "glassclock" -> glassClockCard()
         "month" -> monthCard()
         "volume" -> volumeCard()
         "stopwatch" -> stopwatchCard()
@@ -881,6 +883,20 @@ internal class PageContent(
         c.addView(label(zone.getDisplayName(zone.inDaylightTime(java.util.Date()), java.util.TimeZone.LONG, Locale.getDefault()), 13f, secondary), lp().apply { topMargin = dpi(2f) })
         c.setOnClickListener { launch(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
         return c
+    }
+
+    /** Liquid glass clock: the time is glass over the page's own background (see [GlassClockView]). No card around it. */
+    private fun glassClockCard(): View {
+        val v = GlassClockView(activity, night).apply {
+            isClickable = true
+            tag = 4
+            setOnClickListener { launch(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
+        }
+        pressable(v)
+        return FrameLayout(activity).apply {
+            tag = 4
+            addView(v, FrameLayout.LayoutParams(-1, dpi(150f)))
+        }
     }
 
     /** ColorOS 17 style fluid clock: date line, big two-tone time (hour solid, minutes softer). No card, the page shows through. */
@@ -2027,6 +2043,15 @@ internal class PageContent(
                     label(":", 40f, Color.argb(179, Color.red(primary), Color.green(primary), Color.blue(primary)), true).apply { includeFontPadding = false },
                     label("30", 40f, Color.argb(179, Color.red(primary), Color.green(primary), Color.blue(primary)), true).apply { typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); includeFontPadding = false }
                 ))
+            }
+            "glassclock" -> {
+                inner.gravity = Gravity.CENTER
+                inner.addView(label("Tue, Sep 17", 10f, Color.WHITE, true).apply { setShadowLayer(dp(3f), 0f, dp(1f), Color.argb(90, 0, 0, 0)) })
+                inner.addView(label("09:41", 38f, Color.argb(235, 255, 255, 255), true).apply {
+                    typeface = Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 800, false)
+                    includeFontPadding = false
+                    setShadowLayer(dp(5f), 0f, dp(2f), Color.argb(80, 0, 0, 0))
+                })
             }
             "month" -> {
                 for (r in 0 until 3) inner.addView(rowOf(*Array(7) { dot(6f, if (r == 1 && it == 3) blue else faint) }), lp().apply { topMargin = dpi(if (r == 0) 0f else 5f) })

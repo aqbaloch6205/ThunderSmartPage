@@ -158,7 +158,7 @@ class LiquidGlassClockWidget : AppWidgetProvider() {
 }
 
 /** The home wallpaper, decoded once per wallpaper id, drawn the way the home screen draws it (cover + page scroll offset). */
-private object Wallpaper {
+internal object Wallpaper {
     private var id = Int.MIN_VALUE
     private var image: Bitmap? = null
     private var colors: IntArray? = null
@@ -214,14 +214,14 @@ private object Wallpaper {
 }
 
 /** CPU port of the engine's ClockGlassShader, run once per minute on the glyph pixels only. */
-private object GlassClock {
+internal object GlassClock {
 
-    private const val TINT = 0.42f        // how much of the glyph colour sits in the glass (engine lockscreen default is 0.60)
-    private const val DISPERSION = 0.06f
+        private const val DISPERSION = 0.06f
     private const val LX = -0.65f / 1.0012f
     private const val LY = -0.76f / 1.0012f
 
-    fun draw(ctx: Context, back: Bitmap, density: Float): Bitmap {
+    /** [tint] = how much of the white glyph colour sits in the glass (engine lockscreen default 0.60); [shadowAlpha] = contact shadow. */
+    fun draw(ctx: Context, back: Bitmap, density: Float, tint: Float = 0.42f, shadowAlpha: Float = 0.24f): Bitmap {
         val w = back.width
         val h = back.height
         val src = IntArray(w * h).also { back.getPixels(it, 0, w, 0, 0, w, h) }
@@ -249,9 +249,9 @@ private object GlassClock {
         val dateBase = top - dfm.ascent * 0.78f
         val timeBase = top + (-dfm.ascent) + gap + capT
 
-        shadow(out, w, h, density) { c, p -> c.drawText(date, w / 2f, dateBase, p.apply { set(dp) }); c.drawText(time, w / 2f, timeBase, p.apply { set(tp) }) }
-        glass(src, out, w, h, density, capT) { c, p -> c.drawText(time, w / 2f, timeBase, p.apply { set(tp) }) }
-        glass(src, out, w, h, density, -dfm.ascent * 0.72f) { c, p -> c.drawText(date, w / 2f, dateBase, p.apply { set(dp) }) }
+        shadow(out, w, h, density, shadowAlpha) { c, p -> c.drawText(date, w / 2f, dateBase, p.apply { set(dp) }); c.drawText(time, w / 2f, timeBase, p.apply { set(tp) }) }
+        glass(src, out, w, h, density, capT, tint) { c, p -> c.drawText(time, w / 2f, timeBase, p.apply { set(tp) }) }
+        glass(src, out, w, h, density, -dfm.ascent * 0.72f, tint) { c, p -> c.drawText(date, w / 2f, dateBase, p.apply { set(dp) }) }
 
         return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
     }
@@ -271,20 +271,20 @@ private object GlassClock {
     }
 
     /** Soft contact shadow under the glass, so it reads as a raised slab on any wallpaper. */
-    private fun shadow(out: IntArray, w: Int, h: Int, density: Float, text: (Canvas, Paint) -> Unit) {
+    private fun shadow(out: IntArray, w: Int, h: Int, density: Float, strength: Float, text: (Canvas, Paint) -> Unit) {
         val m = drawMask(w, h, 7f * density, text)
         val dy = (2.5f * density).roundToInt()
         for (y in 0 until h) {
             val sy = y - dy
             if (sy < 0) continue
             for (x in 0 until w) {
-                val a = m[sy * w + x] * 0.24f
+                val a = m[sy * w + x] * strength
                 if (a > 0.004f) out[y * w + x] = Color.argb((a * 255).roundToInt(), 0, 0, 0)
             }
         }
     }
 
-    private fun glass(src: IntArray, out: IntArray, w: Int, h: Int, density: Float, short: Float, text: (Canvas, Paint) -> Unit) {
+    private fun glass(src: IntArray, out: IntArray, w: Int, h: Int, density: Float, short: Float, tint: Float, text: (Canvas, Paint) -> Unit) {
         val edge = max(1f, min(short * 0.18f, 9f * density))
         val refraction = min(short * 0.18f, 11f * density)
         val r = max(1, (edge * 0.25f).roundToInt())
@@ -327,7 +327,7 @@ private object GlassClock {
                 } else sample(src, w, h, sx, sy, ch)
             }
             // glyph colour is white glass
-            for (ch in 0..2) rgb[ch] = rgb[ch] + (1f - rgb[ch]) * TINT
+            for (ch in 0..2) rgb[ch] = rgb[ch] + (1f - rgb[ch]) * tint
 
             val rimW = max(2.5f, width * 0.4f)
             val rimBand = smooth(-rimW, 0f, d) * smooth(2f, -0.5f, d) * strength

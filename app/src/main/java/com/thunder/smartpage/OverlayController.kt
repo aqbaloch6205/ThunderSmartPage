@@ -243,6 +243,8 @@ internal class OverlayController(private val service: Service) {
     /** A Thunder widget was chosen over home: the launcher binds our HomeWidgetProvider with the card's size, and the next widget id that
      *  shows up gets this card. False if the launcher could not be told. */
     private fun addThunderToHome(id: String, spanX: Int, spanY: Int): Boolean {
+        // the liquid glass clock is its own provider: it draws the glass against the wallpaper behind it, every minute
+        if (id == "glassclock") return notifyPickerAdd(pickerCb, ComponentName(service, LiquidGlassClockWidget::class.java), null, spanX, spanY)
         HomeWidgetProvider.setPending(service, id)
         val ok = notifyPickerAdd(pickerCb, ComponentName(service, HomeWidgetProvider::class.java), null, spanX, spanY)
         if (!ok) HomeWidgetProvider.clearPending(service)

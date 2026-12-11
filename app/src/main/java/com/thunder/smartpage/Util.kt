@@ -54,7 +54,7 @@ internal object Proto {
 internal object HomeWidgetSpecs {
     private val spans = mapOf(
         "toggles" to (4 to 2), "today" to (2 to 2), "recent" to (4 to 1), "water" to (2 to 2), "battery" to (2 to 2),
-        "storage" to (4 to 2), "clock" to (4 to 2), "oemclock" to (4 to 2), "oemclockc" to (4 to 2), "month" to (4 to 3),
+        "storage" to (4 to 2), "clock" to (4 to 2), "oemclock" to (4 to 2), "oemclockc" to (4 to 2), "glassclock" to (4 to 2), "month" to (4 to 3),
         "volume" to (4 to 2), "stopwatch" to (4 to 2), "jf17" to (4 to 3), "network" to (2 to 2), "worldclock" to (4 to 2),
         "focus" to (4 to 2), "hijri" to (2 to 2)
     )
