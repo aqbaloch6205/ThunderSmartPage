@@ -69,6 +69,9 @@ internal object NowPlaying {
         pick()
     }
 
+    /** Tells the listeners to redraw without a change from the player (e.g. the widget style was switched). */
+    fun poke() { for (l in listeners.toList()) try { l() } catch (_: Throwable) { } }
+
     fun addListener(l: () -> Unit) { listeners += l }
     fun removeListener(l: () -> Unit) { listeners -= l }
 

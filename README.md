@@ -84,3 +84,5 @@ leaves its line view empty and writes the clock into its description ("tnp|posit
 The engine-glass widget also gets a cover-coloured tint (Slab.tint) behind the glass.
 
 Now playing v7: the backdrop behind the glass is the cover itself, blurred and filling the card (Slab.tint). The line: crisp cone flare (no blur, no head dot), played bar with a square cut at the head.
+
+Now playing v8: two backdrops, switched by tapping the THUNDER OS line (stored in prefs 'now_playing'/style): 0 = blurred cover (less blur than v7), 1 = glass washed with the cover's colour. Seek flare is now a soft sleeve of light on the played bar, thickest at the square head, ~55 dp long.

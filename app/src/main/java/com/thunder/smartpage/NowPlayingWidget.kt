@@ -35,6 +35,14 @@ import kotlin.math.sqrt
  * sheen), the cover with a soft glow, title / artist, a thin live progress line and glass transport buttons.
  * The slab is a picture redrawn when the song changes; text, progress and buttons are real views so they stay crisp and tappable.
  */
+/** Which backdrop the engine-glass widget gets: 0 = the blurred cover, 1 = glass tinted with the cover's colour. Tap "THUNDER OS" to switch. */
+internal object NpStyle {
+    fun get(ctx: Context): Int = try { ctx.getSharedPreferences("now_playing", Context.MODE_PRIVATE).getInt("style", 0) } catch (_: Throwable) { 0 }
+    fun toggle(ctx: Context) {
+        try { ctx.getSharedPreferences("now_playing", Context.MODE_PRIVATE).edit().putInt("style", 1 - get(ctx)).apply() } catch (_: Throwable) { }
+    }
+}
+
 class NowPlayingWidget : AppWidgetProvider() {
 
     override fun onEnabled(context: Context) = Live.start(context)
@@ -51,12 +59,13 @@ class NowPlayingWidget : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            ACTION_PLAY, ACTION_NEXT, ACTION_PREV, ACTION_OPEN -> {
+            ACTION_PLAY, ACTION_NEXT, ACTION_PREV, ACTION_OPEN, ACTION_STYLE -> {
                 Live.start(context)
                 when (intent.action) {
                     ACTION_PLAY -> NowPlaying.playPause()
                     ACTION_NEXT -> NowPlaying.next()
                     ACTION_PREV -> NowPlaying.previous()
+                    ACTION_STYLE -> { NpStyle.toggle(context); Live.push(context, Live.ids(context), force = true); NowPlaying.poke() }
                     ACTION_OPEN -> if (NowPlaying.state != null) NowPlaying.openApp(context) else openMusic(context)
                 }
             }
@@ -75,6 +84,7 @@ class NowPlayingWidget : AppWidgetProvider() {
         private const val ACTION_NEXT = "com.thunder.smartpage.NP_NEXT"
         private const val ACTION_PREV = "com.thunder.smartpage.NP_PREV"
         private const val ACTION_OPEN = "com.thunder.smartpage.NP_OPEN"
+        private const val ACTION_STYLE = "com.thunder.smartpage.NP_STYLE"
 
         private fun action(ctx: Context, a: String, code: Int): PendingIntent = PendingIntent.getBroadcast(
             ctx, code, Intent(ctx, NowPlayingWidget::class.java).setAction(a),
@@ -87,7 +97,7 @@ class NowPlayingWidget : AppWidgetProvider() {
          */
         internal fun views(ctx: Context, s: NowPlaying.State?, wPx: Int, hPx: Int, engineGlass: Boolean = false): RemoteViews {
             val rv = RemoteViews(ctx.packageName, layoutFor(ctx, hPx))
-            if (engineGlass) rv.setImageViewBitmap(R.id.np_bg, Slab.tint(ctx, s?.art, wPx, hPx))
+            if (engineGlass) rv.setImageViewBitmap(R.id.np_bg, if (NpStyle.get(ctx) == 0) Slab.tint(ctx, s?.art, wPx, hPx) else Slab.glassTint(ctx, s?.art, wPx, hPx))
             else rv.setImageViewBitmap(R.id.np_bg, Slab.get(ctx, s?.art, s?.title, wPx, hPx))
             rv.setImageViewBitmap(R.id.np_art, Slab.cover(ctx, s?.art))
             if (s != null) {
@@ -114,6 +124,7 @@ class NowPlayingWidget : AppWidgetProvider() {
             rv.setOnClickPendingIntent(R.id.np_play, action(ctx, ACTION_PLAY, 11))
             rv.setOnClickPendingIntent(R.id.np_next, action(ctx, ACTION_NEXT, 12))
             rv.setOnClickPendingIntent(R.id.np_prev, action(ctx, ACTION_PREV, 13))
+            rv.setOnClickPendingIntent(R.id.np_brand, action(ctx, ACTION_STYLE, 14))
             return rv
         }
 
@@ -198,12 +209,14 @@ class NowPlayingWidget : AppWidgetProvider() {
             NowPlaying.start(c)
         }
 
+        fun ids(c: Context) = allIds(c)
+
         private fun allIds(c: Context) = AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, NowPlayingWidget::class.java))
 
         fun push(ctx: Context, ids: IntArray, force: Boolean = false) {
             if (ids.isEmpty()) return
             val s = NowPlaying.state
-            val key = "${s?.pkg}|${s?.title}|${s?.artist}|${s?.playing}|${s?.art?.generationId}|${s?.position}"
+            val key = "${NpStyle.get(ctx)}|${s?.pkg}|${s?.title}|${s?.artist}|${s?.playing}|${s?.art?.generationId}|${s?.position}"
             if (!force && key == lastKey && ids.contentEquals(allIds(ctx))) return
             lastKey = key
             val mgr = AppWidgetManager.getInstance(ctx)
@@ -307,8 +320,8 @@ internal object Slab {
             val fit = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             Canvas(fit).drawBitmap(art, Matrix().apply { setScale(s, s); postTranslate((w - art.width * s) / 2f, (h - art.height * s) / 2f) },
                 Paint(Paint.FILTER_BITMAP_FLAG))
-            val tiny = Bitmap.createScaledBitmap(fit, 16, max(2, (16f * h / w).roundToInt()), true)
-            val mid = Bitmap.createScaledBitmap(tiny, 48, max(4, (48f * h / w).roundToInt()), true)
+            val tiny = Bitmap.createScaledBitmap(fit, 56, max(4, (56f * h / w).roundToInt()), true)
+            val mid = Bitmap.createScaledBitmap(tiny, 120, max(8, (120f * h / w).roundToInt()), true)
             val cm = ColorMatrix().apply { setSaturation(1.25f) }
             cm.postConcat(ColorMatrix(floatArrayOf(0.8f, 0f, 0f, 0f, 0f, 0f, 0.8f, 0f, 0f, 0f, 0f, 0f, 0.8f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
             bc.drawBitmap(Bitmap.createScaledBitmap(mid, w, h, true), 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(cm) })
@@ -328,11 +341,46 @@ internal object Slab {
         val r = 28f * d * k
         // a touch see-through so the glass still reads through it
         Canvas(out).drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = BitmapShader(body, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP); alpha = 225
+            shader = BitmapShader(body, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP); alpha = 215
         })
         body.recycle()
         tintKey = id
         tintBmp = out
+        return out
+    }
+
+    private var glassKey: String? = null
+    private var glassBmp: Bitmap? = null
+
+    /** The other backdrop: clear glass with the cover's colour washed through it (top left to bottom right) and a little shade below. */
+    fun glassTint(ctx: Context, art: Bitmap?, wIn: Int, hIn: Int): Bitmap {
+        val d = ctx.resources.displayMetrics.density
+        val k = 0.35f
+        val w = (wIn * k).roundToInt().coerceAtLeast(8)
+        val h = (hIn * k).roundToInt().coerceAtLeast(8)
+        val id = "${art?.generationId}|${art?.width}|$w|$h"
+        glassBmp?.let { if (id == glassKey) return it }
+        val hsv = FloatArray(3)
+        Color.colorToHSV(if (art == null) Color.rgb(70, 120, 210) else accent(art), hsv)
+        hsv[1] = max(hsv[1], 0.45f)
+        hsv[2] = hsv[2].coerceIn(0.55f, 0.8f)
+        val c = Color.HSVToColor(hsv)
+        val cr = Color.red(c); val cg = Color.green(c); val cb = Color.blue(c)
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(out)
+        val r = 28f * d * k
+        val rect = RectF(0f, 0f, w.toFloat(), h.toFloat())
+        cv.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), Color.argb(120, cr, cg, cb), Color.argb(46, cr, cg, cb), Shader.TileMode.CLAMP)
+        })
+        cv.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, h * 0.45f, 0f, h.toFloat(), Color.TRANSPARENT, Color.argb(64, 0, 0, 0), Shader.TileMode.CLAMP)
+        })
+        cv.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, 0f, h * 0.35f, Color.argb(26, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        })
+        glassKey = id
+        glassBmp = out
         return out
     }
 
