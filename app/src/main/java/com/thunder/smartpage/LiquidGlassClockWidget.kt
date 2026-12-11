@@ -108,7 +108,7 @@ class LiquidGlassClockWidget : AppWidgetProvider() {
             translate(-rect[0].toFloat(), -rect[1].toFloat())
             Wallpaper.draw(ctx, this, screen[0], screen[1], wpX)
         }
-        val image = GlassClock.draw(ctx, back, dm.density * k)
+        val image = GlassClock.draw(ctx, back, dm.density * k, style = GlassClockPrefs.style(ctx, id))
         back.recycle()
 
         val rv = RemoteViews(ctx.packageName, R.layout.widget_glass_clock)
@@ -216,7 +216,7 @@ internal object GlassClock {
 
 
     /** [tint] = how much of the white glyph colour sits in the glass (engine lockscreen default 0.60); [shadowAlpha] = contact shadow. */
-    fun draw(ctx: Context, back: Bitmap, density: Float, tint: Float = 0.42f, shadowAlpha: Float = 0.24f): Bitmap {
+    fun draw(ctx: Context, back: Bitmap, density: Float, tint: Float = 0.42f, shadowAlpha: Float = 0.24f, style: Int = STYLE_CLASSIC): Bitmap {
         val w = back.width
         val h = back.height
         val src = IntArray(w * h).also { back.getPixels(it, 0, w, 0, 0, w, h) }
@@ -231,7 +231,7 @@ internal object GlassClock {
         val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = face; textAlign = Paint.Align.LEFT; letterSpacing = -0.035f }
         tp.textSize = h * 0.66f
         val dp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 500, false)
+            typeface = Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 650, false)
             textAlign = Paint.Align.LEFT
             letterSpacing = 0.01f
         }
@@ -239,7 +239,7 @@ internal object GlassClock {
         val db = Rect()
         val gap = 8f * density
         fun measure() {
-            dp.textSize = (tp.textSize * 0.17f).coerceIn(12f * density, 22f * density)
+            dp.textSize = (tp.textSize * 0.2f).coerceIn(14f * density, 26f * density)
             tp.getTextBounds(time, 0, time.length, tb)
             dp.getTextBounds(date, 0, date.length, db)
         }
@@ -259,17 +259,98 @@ internal object GlassClock {
         val timeBase = top + db.height() + gap - tb.top
         val cx = w / 2f - tb.exactCenterX()
 
-        shadow(out, w, h, density, shadowAlpha) { c, p -> c.drawText(time, cx, timeBase, p.apply { set(tp) }) }
-        glass(src, out, w, h, density, tp.textSize * 0.062f, tint, timeBase + tb.top, timeH) { c, p -> c.drawText(time, cx, timeBase, p.apply { set(tp) }) }
+        val dx = w / 2f - db.exactCenterX()
+        val both: (Canvas, Paint) -> Unit = { c, p -> c.drawText(date, dx, dateBase, p.apply { set(dp) }); c.drawText(time, cx, timeBase, p.apply { set(tp) }) }
+        val timeOnly: (Canvas, Paint) -> Unit = { c, p -> c.drawText(time, cx, timeBase, p.apply { set(tp) }) }
+        val dateOnly: (Canvas, Paint) -> Unit = { c, p -> c.drawText(date, dx, dateBase, p.apply { set(dp) }) }
+        if (style == STYLE_DOME) {
+            shadow(out, w, h, density, shadowAlpha, both)
+            glass(src, out, w, h, density, tp.textSize * 0.062f, tint, timeBase + tb.top, timeH, timeOnly)
+            glass(src, out, w, h, density, dp.textSize * 0.075f, tint, dateBase + db.top, db.height().toFloat(), dateOnly)
+        } else {
+            softShadow(out, w, h, density, shadowAlpha, both)
+            glassClassic(src, out, w, h, density, timeH, tint, timeBase + tb.top, timeH, timeOnly)
+            // the date is thin: give it a firmer tint so it reads as glass and stays legible
+            glassClassic(src, out, w, h, density, db.height() * 1.6f, min(0.75f, tint + 0.25f), dateBase + db.top, db.height().toFloat(), dateOnly)
+        }
+        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+    }
 
-        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        result.setPixels(out, 0, w, 0, 0, w, h)
-        // the date stays plain, bright and sharp (like ColorOS), with a soft shadow so it reads on light wallpapers
-        Canvas(result).drawText(date, w / 2f - db.exactCenterX(), dateBase, dp.apply {
-            color = Color.argb(240, 255, 255, 255)
-            setShadowLayer(3f * density, 0f, 1f * density, Color.argb(70, 0, 0, 0))
-        })
-        return result
+    const val STYLE_CLASSIC = 0 // engine lockscreen glass: clear body, refraction + rim at the edges (v3)
+    const val STYLE_DOME = 1    // rounded glass rods: lens refraction across the stroke, Fresnel, caustic (v4)
+
+    /** Soft contact shadow (classic style). */
+    private fun softShadow(out: IntArray, w: Int, h: Int, density: Float, strength: Float, text: (Canvas, Paint) -> Unit) {
+        val m = drawMask(w, h, 7f * density, text)
+        val dy = (2.5f * density).roundToInt()
+        for (y in dy until h) for (x in 0 until w) {
+            val a = m[(y - dy) * w + x] * strength
+            if (a > 0.004f) out[y * w + x] = Color.argb((a * 255).roundToInt(), 0, 0, 0)
+        }
+    }
+
+    /** The engine's ClockGlassShader, as in v3: edge refraction with dispersion, softened edge samples, two-sided rim, white tint. */
+    private fun glassClassic(src: IntArray, out: IntArray, w: Int, h: Int, density: Float, short: Float, tint: Float, glyphTop: Float, glyphH: Float, text: (Canvas, Paint) -> Unit) {
+        val edge = max(1f, min(short * 0.18f, 9f * density))
+        val refraction = min(short * 0.18f, 11f * density)
+        val r = max(1, (edge * 0.25f).roundToInt())
+        val sigma = sqrt(r * (r + 1f))
+        val range = r * 1.7f
+        val glyph = drawMask(w, h, 0f, text)
+        val mask = drawMask(w, h, max(0.5f, (sigma - 0.5f) / 0.57735f), text)
+        val width = min(edge, range * 0.9f)
+        val rimW = max(2.5f, width * 0.4f)
+        val lx = -0.65f / 1.0012f
+        val ly = -0.76f / 1.0012f
+        fun dist(x: Int, y: Int): Float = (0.5f - mask[y.coerceIn(0, h - 1) * w + x.coerceIn(0, w - 1)]) * 2f * range
+        val rgb = FloatArray(3)
+        for (y in 0 until h) for (x in 0 until w) {
+            val i = y * w + x
+            val ga = glyph[i]
+            if (ga <= 0.001f) continue
+            val d = dist(x, y)
+            var nx = dist(x + 2, y) - dist(x - 2, y)
+            var ny = dist(x, y + 2) - dist(x, y - 2)
+            val len = sqrt(nx * nx + ny * ny)
+            val strength = smooth(0.05f, 0.4f, len)
+            nx /= max(len, 1e-4f); ny /= max(len, 1e-4f)
+            val band = (1f + d / max(width, 1f)).coerceIn(0f, 1f) * smooth(2f, -0.5f, d)
+            val bend = band * band * strength
+            val ox = -nx * refraction * bend
+            val oy = -ny * refraction * bend
+            val tx = -ny; val ty = nx
+            val eb = bend * 3f
+            for (ch in 0..2) {
+                val k = when (ch) { 0 -> 1.06f; 1 -> 1f; else -> 0.94f }
+                val sx = x + ox * k
+                val sy = y + oy * k
+                rgb[ch] = if (eb > 0.05f) {
+                    val ax = tx * eb; val ay = ty * eb; val bx = nx * eb * 0.6f; val by = ny * eb * 0.6f
+                    (sample(src, w, h, sx, sy, ch) + sample(src, w, h, sx + ax, sy + ay, ch) + sample(src, w, h, sx - ax, sy - ay, ch) +
+                        sample(src, w, h, sx + bx, sy + by, ch) + sample(src, w, h, sx - bx, sy - by, ch)) * 0.2f
+                } else sample(src, w, h, sx, sy, ch)
+            }
+            for (ch in 0..2) rgb[ch] = rgb[ch] + (1f - rgb[ch]) * tint
+            val rimBand = smooth(-rimW, 0f, d) * smooth(2f, -0.5f, d) * strength
+            val tl = (nx * lx + ny * ly).coerceIn(0f, 1f).pow(1.5f)
+            val br = (-nx * lx - ny * ly).coerceIn(0f, 1f).pow(1.5f)
+            val spec = tl + br * 0.85f
+            val sheen = 0.07f * (1f - ((y - glyphTop) / max(glyphH, 1f)).coerceIn(0f, 1f))
+            val add = rimBand * (0.06f + 0.55f * spec) + bend * 0.16f * spec + 0.03f + sheen
+            put(out, i, ga, (rgb[0] + add) * 255f, (rgb[1] + add) * 255f, (rgb[2] + add) * 255f)
+        }
+    }
+
+    /** src-over of one glass pixel onto what is already there (shadow / caustic), straight colours. */
+    private fun put(out: IntArray, i: Int, ga: Float, r8: Float, g8: Float, b8: Float) {
+        val dst = out[i]
+        val da = (dst ushr 24) / 255f
+        val oa = ga + da * (1f - ga)
+        val f = da * (1f - ga)
+        val rr = (r8.coerceIn(0f, 255f) * ga + Color.red(dst) * f) / oa
+        val gg = (g8.coerceIn(0f, 255f) * ga + Color.green(dst) * f) / oa
+        val bb = (b8.coerceIn(0f, 255f) * ga + Color.blue(dst) * f) / oa
+        out[i] = Color.argb((oa * 255f).roundToInt(), rr.roundToInt().coerceIn(0, 255), gg.roundToInt().coerceIn(0, 255), bb.roundToInt().coerceIn(0, 255))
     }
 
     private fun drawMask(w: Int, h: Int, blurRadius: Float, text: (Canvas, Paint) -> Unit): FloatArray {

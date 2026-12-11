@@ -37,7 +37,48 @@ internal class GlassClockView(context: Context, private val night: Boolean) : Vi
         main.post(tick)
     }
 
+    /** The page opened (or came back): the clock comes into focus and settles, like on the home screen. */
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == VISIBLE) { if (image != null) intro() else introPending = true }
+    }
+
+    private var introPending = true
+    private var intro: android.animation.ValueAnimator? = null
+    private val ease = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+
+    private fun intro() {
+        introPending = false
+        intro?.cancel()
+        val d = resources.displayMetrics.density
+        pivotX = width / 2f
+        pivotY = height * 0.6f
+        intro = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 820L
+            startDelay = 90L
+            addUpdateListener {
+                val t = it.animatedFraction
+                val e = ease.getInterpolation(t)
+                val wobble = kotlin.math.exp(-5.5f * t) * kotlin.math.sin(t * 9.5f)
+                scaleX = 0.9f + 0.1f * e + 0.025f * wobble
+                scaleY = 0.9f + 0.1f * e - 0.02f * wobble
+                translationY = 14f * d * (1f - e)
+                alpha = 0.15f + 0.85f * ease.getInterpolation(minOf(1f, t * 1.6f))
+                val b = 14f * d * (1f - ease.getInterpolation(minOf(1f, t * 1.3f)))
+                setRenderEffect(if (b > 0.5f) android.graphics.RenderEffect.createBlurEffect(b, b, android.graphics.Shader.TileMode.DECAL) else null)
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: android.animation.Animator) {
+                    scaleX = 1f; scaleY = 1f; translationY = 0f; alpha = 1f; setRenderEffect(null)
+                }
+            })
+            start()
+        }
+    }
+
     override fun onDetachedFromWindow() {
+        intro?.cancel()
+        introPending = true
         main.removeCallbacks(tick)
         generation++
         super.onDetachedFromWindow()
@@ -92,7 +133,7 @@ internal class GlassClockView(context: Context, private val night: Boolean) : Vi
                 }
                 tiny.recycle()
                 // on the soft page background the glass needs a little more body and a firmer shadow to read
-                GlassClock.draw(app, back, density, if (night) 0.38f else 0.5f, if (night) 0.32f else 0.22f).also { back.recycle() }
+                GlassClock.draw(app, back, density, if (night) 0.38f else 0.5f, if (night) 0.32f else 0.22f, GlassClockPrefs.defaultStyle(app)).also { back.recycle() }
             } catch (t: Throwable) {
                 GlassLog.e("glass clock card failed", t)
                 null
@@ -101,6 +142,7 @@ internal class GlassClockView(context: Context, private val night: Boolean) : Vi
                 if (gen != generation || out == null) return@post
                 image = out
                 invalidate()
+                if (introPending && windowVisibility == VISIBLE) intro()
             }
         }
     }

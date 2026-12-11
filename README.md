@@ -52,3 +52,6 @@ specular rim, white glyph tint) plus a soft contact shadow. It is worked out onc
 (CPU, glyph pixels only) and flips exactly on the minute (`USE_EXACT_ALARM`); nothing is drawn while the screen is off.
 The engine (`ThunderHomeCards.reportGlassClocks`) tells the widget where it sits and how far the wallpaper is scrolled, so the
 glass bends the part of the wallpaper that is really behind it. Live wallpaper / no wallpaper access: a gradient in the wallpaper's colours.
+Styles: long-press the widget -> widget settings ("Glass style"): Classic glass (engine lockscreen look) or Dome glass (rounded
+rods, lens refraction, caustic shadow). The date is glass too. The engine plays a focus-in + liquid settle when the phone is
+unlocked, when home comes back and when the clock's page swings into view; the Smart page card does the same when the page opens.

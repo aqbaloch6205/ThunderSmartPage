@@ -49,6 +49,16 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/premium_clock_center_info" />
         </receiver>
+        <activity
+            android:name=".GlassClockStyleActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <!-- Liquid glass clock: glass digits worked out against the wallpaper behind the widget (engine reports where it sits) -->
         <receiver
             android:name=".LiquidGlassClockWidget"
