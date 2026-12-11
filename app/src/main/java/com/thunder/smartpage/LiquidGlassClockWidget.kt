@@ -16,6 +16,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Bundle
@@ -231,29 +232,50 @@ internal object GlassClock {
         val time = DateFormat.format(if (is24) "HH:mm" else "h:mm", System.currentTimeMillis()).toString()
         val date = DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEMMMd"), System.currentTimeMillis()).toString()
 
-        val heavy = Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 800, false)
-        val semi = Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 600, false)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = heavy; textAlign = Paint.Align.CENTER; letterSpacing = -0.02f }
-        // biggest time that fits: 62% of the height, and the width with a margin
-        tp.textSize = h * 0.62f
-        val tw = tp.measureText(time)
-        if (tw > w * 0.9f) tp.textSize *= w * 0.9f / tw
-        val dp = Paint(tp).apply { typeface = semi; letterSpacing = 0.02f; textSize = (tp.textSize * 0.2f).coerceAtLeast(11f * density) }
+        // ColorOS 17 look: a small, crisp date line, then a big semi-bold time in liquid glass, measured from the real digit bounds
+        val face = Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 600, false)
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = face; textAlign = Paint.Align.LEFT; letterSpacing = -0.035f }
+        tp.textSize = h * 0.66f
+        val dp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 500, false)
+            textAlign = Paint.Align.LEFT
+            letterSpacing = 0.01f
+        }
+        val tb = Rect()
+        val db = Rect()
+        val gap = 8f * density
+        fun measure() {
+            dp.textSize = (tp.textSize * 0.17f).coerceIn(12f * density, 22f * density)
+            tp.getTextBounds(time, 0, time.length, tb)
+            dp.getTextBounds(date, 0, date.length, db)
+        }
+        measure()
+        // fit: time at most 86% of the width, the whole block at most 88% of the height
+        for (i in 0 until 4) {
+            val fitW = w * 0.86f / max(1, tb.width())
+            val fitH = h * 0.88f / max(1f, db.height() + gap + tb.height())
+            val f = min(fitW, fitH)
+            if (f >= 0.999f) break
+            tp.textSize *= f
+            measure()
+        }
+        val timeH = tb.height().toFloat()
+        val top = (h - (db.height() + gap + timeH)) / 2f
+        val dateBase = top - db.top
+        val timeBase = top + db.height() + gap - tb.top
+        val cx = w / 2f - tb.exactCenterX()
 
-        val tfm = tp.fontMetrics
-        val dfm = dp.fontMetrics
-        val capT = -tfm.ascent * 0.74f            // digit height
-        val gap = 4f * density
-        val block = (-dfm.ascent) + gap + capT
-        val top = (h - block) / 2f
-        val dateBase = top - dfm.ascent * 0.78f
-        val timeBase = top + (-dfm.ascent) + gap + capT
+        shadow(out, w, h, density, shadowAlpha) { c, p -> c.drawText(time, cx, timeBase, p.apply { set(tp) }) }
+        glass(src, out, w, h, density, timeH, tint, timeBase + tb.top, timeH) { c, p -> c.drawText(time, cx, timeBase, p.apply { set(tp) }) }
 
-        shadow(out, w, h, density, shadowAlpha) { c, p -> c.drawText(date, w / 2f, dateBase, p.apply { set(dp) }); c.drawText(time, w / 2f, timeBase, p.apply { set(tp) }) }
-        glass(src, out, w, h, density, capT, tint) { c, p -> c.drawText(time, w / 2f, timeBase, p.apply { set(tp) }) }
-        glass(src, out, w, h, density, -dfm.ascent * 0.72f, tint) { c, p -> c.drawText(date, w / 2f, dateBase, p.apply { set(dp) }) }
-
-        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        result.setPixels(out, 0, w, 0, 0, w, h)
+        // the date stays plain, bright and sharp (like ColorOS), with a soft shadow so it reads on light wallpapers
+        Canvas(result).drawText(date, w / 2f - db.exactCenterX(), dateBase, dp.apply {
+            color = Color.argb(240, 255, 255, 255)
+            setShadowLayer(3f * density, 0f, 1f * density, Color.argb(70, 0, 0, 0))
+        })
+        return result
     }
 
     private fun drawMask(w: Int, h: Int, blurRadius: Float, text: (Canvas, Paint) -> Unit): FloatArray {
@@ -284,7 +306,7 @@ internal object GlassClock {
         }
     }
 
-    private fun glass(src: IntArray, out: IntArray, w: Int, h: Int, density: Float, short: Float, tint: Float, text: (Canvas, Paint) -> Unit) {
+    private fun glass(src: IntArray, out: IntArray, w: Int, h: Int, density: Float, short: Float, tint: Float, glyphTop: Float, glyphH: Float, text: (Canvas, Paint) -> Unit) {
         val edge = max(1f, min(short * 0.18f, 9f * density))
         val refraction = min(short * 0.18f, 11f * density)
         val r = max(1, (edge * 0.25f).roundToInt())
@@ -334,7 +356,9 @@ internal object GlassClock {
             val tl = (nx * LX + ny * LY).coerceIn(0f, 1f).pow(1.5f)
             val br = (-nx * LX - ny * LY).coerceIn(0f, 1f).pow(1.5f)
             val spec = tl + br * 0.85f
-            val add = rimBand * (0.06f + 0.55f * spec) + bend * 0.16f * spec + 0.03f
+            // fluid sheen: the glass is lit from above, a little brighter at the top of each digit
+            val sheen = 0.07f * (1f - ((y - glyphTop) / max(glyphH, 1f)).coerceIn(0f, 1f))
+            val add = rimBand * (0.06f + 0.55f * spec) + bend * 0.16f * spec + 0.03f + sheen
             val r8 = ((rgb[0] + add).coerceIn(0f, 1f) * 255f)
             val g8 = ((rgb[1] + add).coerceIn(0f, 1f) * 255f)
             val b8 = ((rgb[2] + add).coerceIn(0f, 1f) * 255f)
