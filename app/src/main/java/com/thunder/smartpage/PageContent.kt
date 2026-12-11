@@ -891,7 +891,7 @@ internal class PageContent(
     private fun nowPlayingCard(): View {
         val box = FrameLayout(activity).apply { tag = 4; isClickable = true }
         pressable(box)
-        val hPx = dpi(194f)
+        val hPx = dpi(204f)
         // the line is drawn live (AGSL) over the widget's line view and keeps its own state across redraws, so it glides
         val glow = SeekGlowView(activity)
         fun placeGlow(root: View) {

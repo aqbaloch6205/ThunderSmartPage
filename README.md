@@ -86,3 +86,5 @@ The engine-glass widget also gets a cover-coloured tint (Slab.tint) behind the g
 Now playing v7: the backdrop behind the glass is the cover itself, blurred and filling the card (Slab.tint). The line: crisp cone flare (no blur, no head dot), played bar with a square cut at the head.
 
 Now playing v8: two backdrops, switched by tapping the THUNDER OS line (stored in prefs 'now_playing'/style): 0 = blurred cover (less blur than v7), 1 = glass washed with the cover's colour. Seek flare is now a soft sleeve of light on the played bar, thickest at the square head, ~55 dp long.
+
+Now playing v9: default backdrop is the tinted glass (tap THUNDER OS for the blurred cover). The line's light is five soft gaussian lobes + a wide bloom (no edges, curved flare, grain against banding), the played line is thin. Line view is 32 dp high.

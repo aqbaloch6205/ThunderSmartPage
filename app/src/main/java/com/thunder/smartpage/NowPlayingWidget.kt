@@ -35,9 +35,9 @@ import kotlin.math.sqrt
  * sheen), the cover with a soft glow, title / artist, a thin live progress line and glass transport buttons.
  * The slab is a picture redrawn when the song changes; text, progress and buttons are real views so they stay crisp and tappable.
  */
-/** Which backdrop the engine-glass widget gets: 0 = the blurred cover, 1 = glass tinted with the cover's colour. Tap "THUNDER OS" to switch. */
+/** Which backdrop the engine-glass widget gets: 1 (default) = glass tinted with the cover's colour, 0 = the blurred cover. Tap "THUNDER OS" to switch. */
 internal object NpStyle {
-    fun get(ctx: Context): Int = try { ctx.getSharedPreferences("now_playing", Context.MODE_PRIVATE).getInt("style", 0) } catch (_: Throwable) { 0 }
+    fun get(ctx: Context): Int = try { ctx.getSharedPreferences("now_playing", Context.MODE_PRIVATE).getInt("style", 1) } catch (_: Throwable) { 1 }
     fun toggle(ctx: Context) {
         try { ctx.getSharedPreferences("now_playing", Context.MODE_PRIVATE).edit().putInt("style", 1 - get(ctx)).apply() } catch (_: Throwable) { }
     }
@@ -97,7 +97,7 @@ class NowPlayingWidget : AppWidgetProvider() {
          */
         internal fun views(ctx: Context, s: NowPlaying.State?, wPx: Int, hPx: Int, engineGlass: Boolean = false): RemoteViews {
             val rv = RemoteViews(ctx.packageName, layoutFor(ctx, hPx))
-            if (engineGlass) rv.setImageViewBitmap(R.id.np_bg, if (NpStyle.get(ctx) == 0) Slab.tint(ctx, s?.art, wPx, hPx) else Slab.glassTint(ctx, s?.art, wPx, hPx))
+            if (engineGlass) rv.setImageViewBitmap(R.id.np_bg, if (NpStyle.get(ctx) == 1) Slab.glassTint(ctx, s?.art, wPx, hPx) else Slab.tint(ctx, s?.art, wPx, hPx))
             else rv.setImageViewBitmap(R.id.np_bg, Slab.get(ctx, s?.art, s?.title, wPx, hPx))
             rv.setImageViewBitmap(R.id.np_art, Slab.cover(ctx, s?.art))
             if (s != null) {
@@ -466,7 +466,7 @@ internal object Seek {
     fun draw(ctx: Context, wPx: Int, f: Float, accent: Int): Bitmap {
         val d = ctx.resources.displayMetrics.density
         val w = wPx.coerceAtLeast(2)
-        val h = (24 * d).roundToInt()
+        val h = (32 * d).roundToInt()
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         val cy = h / 2f
