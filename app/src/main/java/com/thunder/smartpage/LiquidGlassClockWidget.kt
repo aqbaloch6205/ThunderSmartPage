@@ -20,7 +20,6 @@ import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Bundle
-import android.os.PowerManager
 import android.provider.AlarmClock
 import android.text.format.DateFormat
 import android.widget.RemoteViews
@@ -59,10 +58,8 @@ class LiquidGlassClockWidget : AppWidgetProvider() {
         when (intent.action) {
             ACTION_TICK, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_LOCALE_CHANGED -> {
                 val ids = AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, LiquidGlassClockWidget::class.java))
-                val pm = context.getSystemService(PowerManager::class.java)
-                // screen off: nothing to see, the alarm is due again the moment the screen comes back on
-                if (ids.isNotEmpty() && (intent.action != ACTION_TICK || pm?.isInteractive != false)) render(context, ids)
-                else schedule(context)
+                // never skip: a tick due while the phone slept fires as it wakes, so the right minute is up when the screen shows
+                if (ids.isNotEmpty()) render(context, ids) else schedule(context)
             }
             else -> super.onReceive(context, intent)
         }
@@ -217,9 +214,6 @@ internal object Wallpaper {
 /** CPU port of the engine's ClockGlassShader, run once per minute on the glyph pixels only. */
 internal object GlassClock {
 
-        private const val DISPERSION = 0.06f
-    private const val LX = -0.65f / 1.0012f
-    private const val LY = -0.76f / 1.0012f
 
     /** [tint] = how much of the white glyph colour sits in the glass (engine lockscreen default 0.60); [shadowAlpha] = contact shadow. */
     fun draw(ctx: Context, back: Bitmap, density: Float, tint: Float = 0.42f, shadowAlpha: Float = 0.24f): Bitmap {
@@ -233,7 +227,7 @@ internal object GlassClock {
         val date = DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEMMMd"), System.currentTimeMillis()).toString()
 
         // ColorOS 17 look: a small, crisp date line, then a big semi-bold time in liquid glass, measured from the real digit bounds
-        val face = Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 600, false)
+        val face = Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 650, false)
         val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = face; textAlign = Paint.Align.LEFT; letterSpacing = -0.035f }
         tp.textSize = h * 0.66f
         val dp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -266,7 +260,7 @@ internal object GlassClock {
         val cx = w / 2f - tb.exactCenterX()
 
         shadow(out, w, h, density, shadowAlpha) { c, p -> c.drawText(time, cx, timeBase, p.apply { set(tp) }) }
-        glass(src, out, w, h, density, timeH, tint, timeBase + tb.top, timeH) { c, p -> c.drawText(time, cx, timeBase, p.apply { set(tp) }) }
+        glass(src, out, w, h, density, tp.textSize * 0.062f, tint, timeBase + tb.top, timeH) { c, p -> c.drawText(time, cx, timeBase, p.apply { set(tp) }) }
 
         val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         result.setPixels(out, 0, w, 0, 0, w, h)
@@ -292,30 +286,49 @@ internal object GlassClock {
         return FloatArray(w * h) { (px[it] ushr 24) / 255f }
     }
 
-    /** Soft contact shadow under the glass, so it reads as a raised slab on any wallpaper. */
+    /**
+     * Under the glass: a soft drop shadow, and inside it a faint caustic, the light the glass focuses onto the wall below it.
+     * That pair is what makes the digits look lifted off the wallpaper instead of printed on it.
+     */
     private fun shadow(out: IntArray, w: Int, h: Int, density: Float, strength: Float, text: (Canvas, Paint) -> Unit) {
-        val m = drawMask(w, h, 7f * density, text)
-        val dy = (2.5f * density).roundToInt()
-        for (y in 0 until h) {
-            val sy = y - dy
-            if (sy < 0) continue
-            for (x in 0 until w) {
-                val a = m[sy * w + x] * strength
-                if (a > 0.004f) out[y * w + x] = Color.argb((a * 255).roundToInt(), 0, 0, 0)
-            }
+        val sh = drawMask(w, h, 9f * density, text)
+        val ca = drawMask(w, h, 3f * density, text)
+        val sdy = (5f * density).roundToInt()
+        val sdx = (1.5f * density).roundToInt()
+        val cdy = (2.5f * density).roundToInt()
+        val cdx = (1f * density).roundToInt()
+        for (y in 0 until h) for (x in 0 until w) {
+            val sx = x - sdx; val sy = y - sdy
+            val sa = if (sx in 0 until w && sy in 0 until h) sh[sy * w + sx] * strength else 0f
+            val cx = x - cdx; val cy = y - cdy
+            // caustic: a thin bright crescent where the offset glyph sticks out below its own shadow core
+            val ci = if (cx in 0 until w && cy in 0 until h) (ca[cy * w + cx] - ca[y * w + x]).coerceAtLeast(0f) * 0.55f else 0f
+            if (sa < 0.004f && ci < 0.004f) continue
+            // white light over black shadow, as one straight-alpha pixel
+            val a = (sa + ci - sa * ci).coerceIn(0f, 1f)
+            val v = (ci / max(a, 1e-4f) * 255f).roundToInt().coerceIn(0, 255)
+            out[y * w + x] = Color.argb((a * 255f).roundToInt(), v, v, v)
         }
     }
 
-    private fun glass(src: IntArray, out: IntArray, w: Int, h: Int, density: Float, short: Float, tint: Float, glyphTop: Float, glyphH: Float, text: (Canvas, Paint) -> Unit) {
-        val edge = max(1f, min(short * 0.18f, 9f * density))
-        val refraction = min(short * 0.18f, 11f * density)
-        val r = max(1, (edge * 0.25f).roundToInt())
+    /**
+     * Each stroke is a rounded glass rod: a height dome from the glyph's distance field, a real 3D normal from it, refraction (with
+     * dispersion) that follows the slope so the stroke magnifies and bends what's behind it, a light frost, Fresnel brightening toward
+     * the rim, a key specular top-left, a softer kick bottom-right, an inner shade along the lower edge and a crisp outline.
+     */
+    private fun glass(src: IntArray, out: IntArray, w: Int, h: Int, density: Float, stroke: Float, tint: Float, glyphTop: Float, glyphH: Float, text: (Canvas, Paint) -> Unit) {
+        val r = max(1, (stroke * 0.9f).roundToInt())        // blur ~ half a stroke: the dome spans the whole stroke
         val sigma = sqrt(r * (r + 1f))
         val range = r * 1.7f
+        val bevel = max(2f, stroke * 1.05f)                  // depth (in px) at which the dome is flat on top
+        val refr = stroke * 1.15f                            // how far the steepest slope bends the view
         val glyph = drawMask(w, h, 0f, text)
         val mask = drawMask(w, h, max(0.5f, (sigma - 0.5f) / 0.57735f), text)
-        val width = min(edge, range * 0.9f)
         fun dist(x: Int, y: Int): Float = (0.5f - mask[y.coerceIn(0, h - 1) * w + x.coerceIn(0, w - 1)]) * 2f * range
+        // light and half vector for a viewer straight in front
+        val lx = -0.48f; val ly = -0.62f; val lz = 0.62f
+        val hl = sqrt(lx * lx + ly * ly + (lz + 1f) * (lz + 1f))
+        val hx = lx / hl; val hy = ly / hl; val hz = (lz + 1f) / hl
         val rgb = FloatArray(3)
 
         for (y in 0 until h) for (x in 0 until w) {
@@ -323,47 +336,45 @@ internal object GlassClock {
             val ga = glyph[i]
             if (ga <= 0.001f) continue
             val d = dist(x, y)
-            var nx = dist(x + 2, y) - dist(x - 2, y)
-            var ny = dist(x, y + 2) - dist(x, y - 2)
-            val len = sqrt(nx * nx + ny * ny)
-            val strength = smooth(0.05f, 0.4f, len)
-            nx /= max(len, 1e-4f); ny /= max(len, 1e-4f)
+            var gx = (dist(x + 1, y) - dist(x - 1, y)) * 0.5f
+            var gy = (dist(x, y + 1) - dist(x, y - 1)) * 0.5f
+            val gl = sqrt(gx * gx + gy * gy)
+            gx /= max(gl, 1e-4f); gy /= max(gl, 1e-4f)              // outward direction in the plane
+            val t = (-d / bevel).coerceIn(0f, 1f)                    // 0 at the rim, 1 where the dome flattens
+            val slope = 2f * (1f - t) * 1.35f * smooth(0.02f, 0.25f, gl)
+            // 3D normal of the dome
+            var nx = gx * slope; var ny = gy * slope; var nz = 1f
+            val nl = sqrt(nx * nx + ny * ny + nz * nz)
+            nx /= nl; ny /= nl; nz /= nl
 
-            val band = (1f + d / max(width, 1f)).coerceIn(0f, 1f) * smooth(2f, -0.5f, d)
-            val bend = band * band * strength
-            val ox = -nx * refraction * bend
-            val oy = -ny * refraction * bend
-            val tx = -ny
-            val ty = nx
-            val eb = bend * 3f
-            val px = x.toFloat()
-            val py = y.toFloat()
+            // refraction: pull the view inward along the slope, a bit more for red, less for blue
+            val ox = -nx * refr
+            val oy = -ny * refr
+            val frost = 0.8f + (1f - nz) * 4f
             for (ch in 0..2) {
-                val k = when (ch) { 0 -> 1f + DISPERSION; 1 -> 1f; else -> 1f - DISPERSION }
-                val sx = px + ox * k
-                val sy = py + oy * k
-                rgb[ch] = if (eb > 0.05f) {
-                    val ax = tx * eb; val ay = ty * eb; val bx = nx * eb * 0.6f; val by = ny * eb * 0.6f
-                    (sample(src, w, h, sx, sy, ch) + sample(src, w, h, sx + ax, sy + ay, ch) + sample(src, w, h, sx - ax, sy - ay, ch) +
-                        sample(src, w, h, sx + bx, sy + by, ch) + sample(src, w, h, sx - bx, sy - by, ch)) * 0.2f
-                } else sample(src, w, h, sx, sy, ch)
+                val k = when (ch) { 0 -> 1.09f; 1 -> 1f; else -> 0.91f }
+                val sx = x + ox * k
+                val sy = y + oy * k
+                rgb[ch] = (sample(src, w, h, sx, sy, ch) * 2f + sample(src, w, h, sx + frost, sy, ch) + sample(src, w, h, sx - frost, sy, ch) +
+                    sample(src, w, h, sx, sy + frost, ch) + sample(src, w, h, sx, sy - frost, ch)) / 6f
             }
-            // glyph colour is white glass
-            for (ch in 0..2) rgb[ch] = rgb[ch] + (1f - rgb[ch]) * tint
+            // glass body: a little milky white, more toward the rim (Fresnel)
+            val fresnel = (1f - nz).pow(1.4f)
+            val body = (tint * 0.55f + fresnel * 0.55f).coerceIn(0f, 0.85f)
+            for (ch in 0..2) rgb[ch] = rgb[ch] + (1f - rgb[ch]) * body
 
-            val rimW = max(2.5f, width * 0.4f)
-            val rimBand = smooth(-rimW, 0f, d) * smooth(2f, -0.5f, d) * strength
-            val tl = (nx * LX + ny * LY).coerceIn(0f, 1f).pow(1.5f)
-            val br = (-nx * LX - ny * LY).coerceIn(0f, 1f).pow(1.5f)
-            val spec = tl + br * 0.85f
-            // fluid sheen: the glass is lit from above, a little brighter at the top of each digit
-            val sheen = 0.07f * (1f - ((y - glyphTop) / max(glyphH, 1f)).coerceIn(0f, 1f))
-            val add = rimBand * (0.06f + 0.55f * spec) + bend * 0.16f * spec + 0.03f + sheen
-            val r8 = ((rgb[0] + add).coerceIn(0f, 1f) * 255f)
-            val g8 = ((rgb[1] + add).coerceIn(0f, 1f) * 255f)
-            val b8 = ((rgb[2] + add).coerceIn(0f, 1f) * 255f)
+            val ndh = (nx * hx + ny * hy + nz * hz).coerceAtLeast(0f)
+            val key = ndh.pow(36f) * 0.95f + ndh.pow(8f) * 0.12f
+            val kick = (nx * 0.55f + ny * 0.62f + nz * 0.56f).coerceAtLeast(0f).pow(14f) * 0.35f * (1f - t)
+            val sheen = 0.06f * (1f - ((y - glyphTop) / max(glyphH, 1f)).coerceIn(0f, 1f))
+            val outline = smooth(-1.6f, -0.2f, d) * smooth(0.6f, -0.2f, d) * 0.22f
+            val shade = (gy.coerceAtLeast(0f) * (1f - t)).pow(1.5f) * 0.16f   // lower inner edge, away from the light
+            val add = key + kick + sheen + outline
+            val r8 = ((rgb[0] * (1f - shade) + add).coerceIn(0f, 1f) * 255f)
+            val g8 = ((rgb[1] * (1f - shade) + add).coerceIn(0f, 1f) * 255f)
+            val b8 = ((rgb[2] * (1f - shade) + add).coerceIn(0f, 1f) * 255f)
 
-            // src-over onto the shadow (straight colours)
+            // src-over onto shadow / caustic (straight colours)
             val dst = out[i]
             val da = (dst ushr 24) / 255f
             val oa = ga + da * (1f - ga)
