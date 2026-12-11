@@ -61,3 +61,10 @@ Thunder picker or stock picker -> "Now playing" (4x2). A glass slab tinted by th
 inside, top sheen, bright rim), the cover, app / title / artist, a live progress line (every 4 s while playing and the screen is on)
 and glass play / next / previous. Tap opens the playing app (nothing playing: your music app). Media access needs
 MEDIA_CONTENT_CONTROL (privapp xml); a plain install can use Notification access for "Thunder now playing" instead.
+
+Now playing v2: ColorOS layout (scrolling title, artist · app, elapsed / line / length, transport). Seconds tick by themselves
+(Chronometer). On the home screen the engine puts its live glass behind it: surface "music_widget" with its own defaults
+(blur 12, refraction / reflection / rim / shadow 200, tint 5, saturation 130), each overridable, e.g.
+  settings put system thunder_glass_music_widget_blur_radius 12
+  settings put system thunder_glass_music_widget_tint 5
+  settings put system thunder_glass_music_widget 0   # engine glass off: the widget's own frosted slab instead

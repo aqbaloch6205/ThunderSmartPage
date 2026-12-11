@@ -79,24 +79,26 @@ class NowPlayingWidget : AppWidgetProvider() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        /** The widget's views for [s] at [wPx] x [hPx]; also used by the Smart page card. */
-        internal fun views(ctx: Context, s: NowPlaying.State?, wPx: Int, hPx: Int): RemoteViews {
+        /**
+         * The widget's views for [s] at [wPx] x [hPx]; also used by the Smart page card. [engineGlass]: the launcher's glass engine
+         * draws live glass behind the widget, so no picture slab (the frost and refraction are real).
+         */
+        internal fun views(ctx: Context, s: NowPlaying.State?, wPx: Int, hPx: Int, engineGlass: Boolean = false): RemoteViews {
             val rv = RemoteViews(ctx.packageName, R.layout.widget_now_playing)
-            rv.setImageViewBitmap(R.id.np_bg, Slab.get(ctx, s?.art, s?.title, wPx, hPx))
+            if (engineGlass) rv.setImageViewResource(R.id.np_bg, android.R.color.transparent) else rv.setImageViewBitmap(R.id.np_bg, Slab.get(ctx, s?.art, s?.title, wPx, hPx))
             if (s != null) {
-                rv.setImageViewBitmap(R.id.np_art, Slab.cover(ctx, s.art, hPx))
                 rv.setTextViewText(R.id.np_title, s.title.ifEmpty { "Unknown" })
-                rv.setTextViewText(R.id.np_artist, s.artist)
-                rv.setTextViewText(R.id.np_app, appName(ctx, s.pkg))
+                rv.setTextViewText(R.id.np_artist, listOf(s.artist, appName(ctx, s.pkg)).filter { it.isNotEmpty() }.distinct().joinToString("  ·  "))
                 progress(rv, s)
+                rv.setTextViewText(R.id.np_length, if (s.duration > 0) clock(s.duration) else "--:--")
                 rv.setImageViewResource(R.id.np_play, if (s.playing) R.drawable.ic_np_pause else R.drawable.ic_np_play)
                 rv.setContentDescription(R.id.np_play, if (s.playing) "Pause" else "Play")
             } else {
-                rv.setImageViewBitmap(R.id.np_art, Slab.cover(ctx, null, hPx))
                 rv.setTextViewText(R.id.np_title, "Nothing playing")
                 rv.setTextViewText(R.id.np_artist, "Tap to open your music")
-                rv.setTextViewText(R.id.np_app, "Thunder OS")
                 rv.setProgressBar(R.id.np_progress, 1000, 0, false)
+                rv.setChronometer(R.id.np_elapsed, android.os.SystemClock.elapsedRealtime(), null, false)
+                rv.setTextViewText(R.id.np_length, "--:--")
                 rv.setImageViewResource(R.id.np_play, R.drawable.ic_np_play)
             }
             rv.setOnClickPendingIntent(R.id.np_root, action(ctx, ACTION_OPEN, 10))
@@ -106,9 +108,17 @@ class NowPlayingWidget : AppWidgetProvider() {
             return rv
         }
 
+        /** The line, and the seconds: the Chronometer counts on by itself while playing, so the seconds tick without updates. */
         private fun progress(rv: RemoteViews, s: NowPlaying.State) {
-            val p = if (s.duration > 0) (s.positionNow() * 1000 / s.duration).toInt().coerceIn(0, 1000) else 0
+            val now = s.positionNow()
+            val p = if (s.duration > 0) (now * 1000 / s.duration).toInt().coerceIn(0, 1000) else 0
             rv.setProgressBar(R.id.np_progress, 1000, p, false)
+            rv.setChronometer(R.id.np_elapsed, android.os.SystemClock.elapsedRealtime() - now, null, s.playing)
+        }
+
+        private fun clock(ms: Long): String {
+            val t = ms / 1000
+            return if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t / 60 % 60, t % 60) else "%02d:%02d".format(t / 60, t % 60)
         }
 
         private fun appName(ctx: Context, pkg: String): String = try {
@@ -142,6 +152,7 @@ class NowPlayingWidget : AppWidgetProvider() {
                     val mgr = AppWidgetManager.getInstance(c)
                     for (id in allIds(c)) {
                         val rv = RemoteViews(c.packageName, R.layout.widget_now_playing)
+                        // re-sync the seconds too: the Chronometer drifts from the player over a long song
                         progress(rv, s)
                         try { mgr.partiallyUpdateAppWidget(id, rv) } catch (_: Throwable) { }
                     }
@@ -170,7 +181,8 @@ class NowPlayingWidget : AppWidgetProvider() {
             val mgr = AppWidgetManager.getInstance(ctx)
             for (id in ids) {
                 val (w, h) = sizeOf(ctx, id)
-                try { mgr.updateAppWidget(id, views(ctx, s, w, h)) } catch (t: Throwable) { GlassLog.e("now playing $id failed", t) }
+                val glass = mgr.getAppWidgetOptions(id).getBoolean("thunder_glass", false)
+                try { mgr.updateAppWidget(id, views(ctx, s, w, h, glass)) } catch (t: Throwable) { GlassLog.e("now playing $id failed", t) }
             }
             main.removeCallbacks(tick)
             if (s?.playing == true) main.postDelayed(tick, 4000L)
@@ -207,7 +219,7 @@ internal object Slab {
                 drawBitmap(soft, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(cm) })
             } else {
                 drawPaint(Paint().apply {
-                    shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), intArrayOf(Color.rgb(24, 60, 140), Color.rgb(16, 28, 70), Color.rgb(60, 30, 110)), null, Shader.TileMode.CLAMP)
+                    shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), intArrayOf(Color.rgb(92, 88, 84), Color.rgb(58, 56, 54), Color.rgb(40, 38, 38)), null, Shader.TileMode.CLAMP)
                 })
             }
             // light from inside, upper left (where the cover sits)
@@ -219,7 +231,7 @@ internal object Slab {
                 shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), Color.TRANSPARENT, Color.argb(70, 0, 0, 0), Shader.TileMode.CLAMP)
             })
         }
-        val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(body, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP); alpha = 238 }
+        val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(body, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP); alpha = 205 }
         c.drawRoundRect(rect, r, r, bp)
 
         // top sheen: the upper third of the glass catches the light
