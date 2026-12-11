@@ -108,7 +108,7 @@ class LiquidGlassClockWidget : AppWidgetProvider() {
             translate(-rect[0].toFloat(), -rect[1].toFloat())
             Wallpaper.draw(ctx, this, screen[0], screen[1], wpX)
         }
-        val image = GlassClock.draw(ctx, back, dm.density * k, style = GlassClockPrefs.style(ctx, id))
+        val image = GlassClock.draw(ctx, back, dm.density * k, style = GlassClockPrefs.style(ctx, id), slogan = GlassClockPrefs.slogan(ctx))
         back.recycle()
 
         val rv = RemoteViews(ctx.packageName, R.layout.widget_glass_clock)
@@ -222,7 +222,7 @@ internal object GlassClock {
 
 
     /** [tint] = how much of the white glyph colour sits in the glass (engine lockscreen default 0.60); [shadowAlpha] = contact shadow. */
-    fun draw(ctx: Context, back: Bitmap, density: Float, tint: Float = 0.42f, shadowAlpha: Float = 0.24f, style: Int = STYLE_CLASSIC): Bitmap {
+    fun draw(ctx: Context, back: Bitmap, density: Float, tint: Float = 0.42f, shadowAlpha: Float = 0.24f, style: Int = STYLE_CLASSIC, slogan: String? = null): Bitmap {
         val w = back.width
         val h = back.height
         val src = IntArray(w * h).also { back.getPixels(it, 0, w, 0, 0, w, h) }
@@ -241,26 +241,40 @@ internal object GlassClock {
             textAlign = Paint.Align.LEFT
             letterSpacing = 0.01f
         }
+        // signature line under the time (OnePlus "Never Settle" style): small, wide-tracked capitals
+        val sig = slogan?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.getDefault())
+        val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 500, false)
+            textAlign = Paint.Align.LEFT
+            letterSpacing = 0.32f
+        }
         val tb = Rect()
         val db = Rect()
+        val sb = Rect()
         val gap = 8f * density
+        val gap2 = if (sig != null) 12f * density else 0f
         fun measure() {
             dp.textSize = (tp.textSize * 0.23f).coerceIn(16f * density, 30f * density)
             tp.getTextBounds(time, 0, time.length, tb)
             dp.getTextBounds(date, 0, date.length, db)
+            if (sig != null) {
+                sp.textSize = (dp.textSize * 0.5f).coerceIn(9f * density, 13f * density)
+                sp.getTextBounds("HX", 0, 2, sb) // cap height only, so every slogan sits the same
+                sb.left = 0; sb.right = sp.measureText(sig).toInt()
+            } else sb.setEmpty()
         }
         measure()
         // fit: time at most 86% of the width, the whole block at most 88% of the height
         for (i in 0 until 4) {
-            val fitW = w * 0.86f / max(1, tb.width())
-            val fitH = h * 0.88f / max(1f, db.height() + gap + tb.height())
+            val fitW = min(w * 0.86f / max(1, tb.width()), if (sig != null) w * 0.92f / max(1, sb.width()) else 9f)
+            val fitH = h * 0.88f / max(1f, db.height() + gap + tb.height() + gap2 + sb.height())
             val f = min(fitW, fitH)
             if (f >= 0.999f) break
             tp.textSize *= f
             measure()
         }
         val timeH = tb.height().toFloat()
-        val top = (h - (db.height() + gap + timeH)) / 2f
+        val top = (h - (db.height() + gap + timeH + gap2 + sb.height())) / 2f
         val dateBase = top - db.top
         val timeBase = top + db.height() + gap - tb.top
         val cx = w / 2f - tb.exactCenterX()
@@ -279,7 +293,30 @@ internal object GlassClock {
             // the date's strokes are thin: same clear glass as the time (no extra white, that made it look printed), edges tuned to its size
             glassClassic(src, out, w, h, density, db.height() * 1.25f, tint * 0.85f, dateBase + db.top, db.height().toFloat(), dateOnly)
         }
-        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        result.setPixels(out, 0, w, 0, 0, w, h)
+        if (sig != null) {
+            // tracking adds space after the last letter too: centre on the visible text
+            val textW = sp.measureText(sig) - sp.letterSpacing * sp.textSize
+            val sy = timeBase + gap2 + sb.height()
+            val sx = (w - textW) / 2f
+            val c = Canvas(result)
+            sp.color = Color.argb(215, 255, 255, 255)
+            sp.setShadowLayer(3f * density, 0f, 1f * density, Color.argb(80, 0, 0, 0))
+            c.drawText(sig, sx, sy, sp)
+            // two hairlines fading out to the sides
+            val lineY = sy - sb.height() / 2f
+            val len = 22f * density
+            val pad = 10f * density
+            val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = max(1f, 0.8f * density) }
+            for (side in listOf(-1f, 1f)) {
+                val x0 = if (side < 0) sx - pad else sx + textW + pad
+                val x1 = x0 + side * len
+                lp.shader = android.graphics.LinearGradient(x0, 0f, x1, 0f, Color.argb(170, 255, 255, 255), Color.TRANSPARENT, android.graphics.Shader.TileMode.CLAMP)
+                c.drawLine(x0, lineY, x1, lineY, lp)
+            }
+        }
+        return result
     }
 
     const val STYLE_CLASSIC = 0 // engine lockscreen glass: clear body, refraction + rim at the edges (v3)

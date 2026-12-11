@@ -133,7 +133,7 @@ internal class GlassClockView(context: Context, private val night: Boolean) : Vi
                 }
                 tiny.recycle()
                 // on the soft page background the glass needs a little more body and a firmer shadow to read
-                GlassClock.draw(app, back, density, if (night) 0.38f else 0.5f, if (night) 0.32f else 0.22f, GlassClockPrefs.defaultStyle(app)).also { back.recycle() }
+                GlassClock.draw(app, back, density, if (night) 0.38f else 0.5f, if (night) 0.32f else 0.22f, GlassClockPrefs.defaultStyle(app), GlassClockPrefs.slogan(app)).also { back.recycle() }
             } catch (t: Throwable) {
                 GlassLog.e("glass clock card failed", t)
                 null

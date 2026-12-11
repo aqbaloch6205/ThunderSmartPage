@@ -82,6 +82,32 @@ class GlassClockStyleActivity : Activity() {
         }
         option(GlassClock.STYLE_CLASSIC, "Classic glass", "Clear glass with bright refracting edges, like the Thunder lockscreen clock")
         option(GlassClock.STYLE_DOME, "Dome glass", "Rounded glass rods that magnify the wallpaper, with a glowing shadow")
+
+        // signature line: chips, the picked one outlined
+        root.addView(TextView(this).apply {
+            text = "Signature"
+            setTextColor(fg)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (20 * d).toInt() })
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, (10 * d).toInt(), 0, (4 * d).toInt()) }
+        val nowSlogan = GlassClockPrefs.slogan(this)
+        for (s in listOf("") + GlassClockPrefs.SLOGANS) {
+            val on = s == nowSlogan
+            chips.addView(TextView(this).apply {
+                text = if (s.isEmpty()) "Off" else s
+                setTextColor(if (on) accent else fg)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setPadding((14 * d).toInt(), (9 * d).toInt(), (14 * d).toInt(), (9 * d).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 50 * d
+                    setColor(if (on) Color.argb(40, 90, 170, 255) else Color.argb(if (night) 22 else 14, 128, 128, 128))
+                    if (on) setStroke((1.5f * d).toInt(), accent)
+                }
+                setOnClickListener { GlassClockPrefs.setSlogan(this@GlassClockStyleActivity, s); pick(id, current) }
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (8 * d).toInt() })
+        }
+        root.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) })
         setContentView(root, android.view.ViewGroup.LayoutParams((resources.displayMetrics.widthPixels * 0.88f).toInt(), -2))
         window.setGravity(Gravity.CENTER)
     }
@@ -91,7 +117,7 @@ class GlassClockStyleActivity : Activity() {
         val ids = AppWidgetManager.getInstance(this).getAppWidgetIds(ComponentName(this, LiquidGlassClockWidget::class.java))
         sendBroadcast(Intent(this, LiquidGlassClockWidget::class.java)
             .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
-            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, if (id != AppWidgetManager.INVALID_APPWIDGET_ID) intArrayOf(id) else ids))
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)) // all: the signature is shared, the style is kept per widget
         setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
         finish()
     }
@@ -102,6 +128,13 @@ internal object GlassClockPrefs {
     private fun p(c: Context) = c.getSharedPreferences("glass_clock", Context.MODE_PRIVATE)
     fun style(c: Context, id: Int): Int = p(c).getInt("style_$id", defaultStyle(c))
     fun defaultStyle(c: Context): Int = p(c).getInt("style_default", GlassClock.STYLE_CLASSIC)
+    val SLOGANS = listOf(
+        "Beyond Limits.", "The Storm Begins Here.", "Power in Every Pulse.", "No Limits. No Compromise.",
+        "Born to Be Different.", "Built to Break Limits.", "Redefine the Experience.", "More Than an OS.", "Thunder OS"
+    )
+    /** The signature line under the time; "" = none. Shared by every glass clock. */
+    fun slogan(c: Context): String = p(c).getString("slogan", SLOGANS[0]) ?: ""
+    fun setSlogan(c: Context, s: String) { p(c).edit().putString("slogan", s).apply() }
     fun setStyle(c: Context, id: Int, style: Int) {
         p(c).edit().putInt("style_$id", style).putInt("style_default", style).apply()
     }
