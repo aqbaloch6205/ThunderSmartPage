@@ -466,7 +466,7 @@ internal object Seek {
     fun draw(ctx: Context, wPx: Int, f: Float, accent: Int): Bitmap {
         val d = ctx.resources.displayMetrics.density
         val w = wPx.coerceAtLeast(2)
-        val h = (32 * d).roundToInt()
+        val h = (44 * d).roundToInt()
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         val cy = h / 2f
