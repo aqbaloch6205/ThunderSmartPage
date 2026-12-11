@@ -892,6 +892,19 @@ internal class PageContent(
         val box = FrameLayout(activity).apply { tag = 4; isClickable = true }
         pressable(box)
         val hPx = dpi(194f)
+        // the line is drawn live (AGSL) over the widget's line view and keeps its own state across redraws, so it glides
+        val glow = SeekGlowView(activity)
+        fun placeGlow(root: View) {
+            val seek = root.findViewById<View>(R.id.np_seek) ?: return
+            var x = 0; var y = 0
+            var cur: View = seek
+            while (cur !== root) { x += cur.left; y += cur.top; cur = cur.parent as? View ?: return }
+            if (seek.width <= 0) return
+            val old = glow.layoutParams as? FrameLayout.LayoutParams
+            if (glow.parent != null && old != null && old.width == seek.width && old.height == seek.height && old.leftMargin == x && old.topMargin == y) return
+            val lp = FrameLayout.LayoutParams(seek.width, seek.height).apply { leftMargin = x; topMargin = y }
+            if (glow.parent == null) box.addView(glow, lp) else glow.layoutParams = lp
+        }
         fun show() {
             val w = box.width.takeIf { it > 0 } ?: (activity.resources.displayMetrics.widthPixels - dpi(32f))
             // the page's own glass card, washed with the cover's colour (and a little darker by day, the text is white)
@@ -900,33 +913,31 @@ internal class PageContent(
             fun a(c: Int, al: Int) = Color.argb(al, Color.red(c), Color.green(c), Color.blue(c))
             box.background = android.graphics.drawable.LayerDrawable(arrayOf(
                 frost(dp(28f), false),
-                GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(a(acc, if (st != null) 70 else 30), a(acc, 18))).apply { cornerRadius = dp(28f) },
+                GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(a(acc, if (st != null) 34 else 16), a(acc, 10))).apply { cornerRadius = dp(28f) },
                 GradientDrawable().apply { cornerRadius = dp(28f); setColor(if (night) Color.argb(30, 0, 0, 0) else Color.argb(80, 20, 22, 30)) }
             ))
             try {
                 val v = NowPlayingWidget.views(activity, st, w, hPx, engineGlass = true).apply(activity, box)
                 box.removeAllViews()
                 box.addView(v, FrameLayout.LayoutParams(-1, hPx))
+                if (st != null) glow.setState(st.position, st.at, st.speed, st.duration, st.playing, acc)
+                else glow.setState(0L, 0L, 1f, 0L, false, acc)
+                glow.visibility = View.VISIBLE
+                // the widget's views are laid out after this; put the line over its line view then (and whenever it moves)
+                v.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    try { placeGlow(v) } catch (t: Throwable) { GlassLog.e("now playing line failed", t) }
+                }
             } catch (t: Throwable) { GlassLog.e("now playing card failed", t) }
         }
         val changed: () -> Unit = { show() }
-        val tick = object : Runnable {
-            override fun run() {
-                if (!box.isAttachedToWindow) return
-                if (NowPlaying.state?.playing == true) show()
-                box.postDelayed(this, 4000L)
-            }
-        }
         box.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
                 NowPlayingWidget.Live.start(activity)
                 NowPlaying.addListener(changed)
                 show()
-                box.postDelayed(tick, 4000L)
             }
             override fun onViewDetachedFromWindow(v: View) {
                 NowPlaying.removeListener(changed)
-                box.removeCallbacks(tick)
             }
         })
         box.minimumHeight = hPx

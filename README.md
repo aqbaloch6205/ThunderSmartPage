@@ -75,3 +75,10 @@ trails back along the line. Short widgets (under ~150 dp high) use a compact lay
 previous and the line. The stock picker shows a sample preview (previewLayout); the Thunder picker preview carries the brand too.
 
 Now playing v5: the line's glow is a ColorOS-style flare: the played part fades in from nothing to white at the head, a soft wedge of the cover's colour fans back from the head, and a bloom sits on the head. Seek bitmap is 24 dp high to hold it.
+
+Now playing v6: the line is drawn live with an AGSL shader (SeekGlowView) and moved every frame from the player's clock, so it glides
+instead of stepping. Light physics: faint capsule track, played part white-hot at the head, a cone-shaped flare streaming back from
+the head in the cover's colour (point far behind, widest at the head, slight shimmer), bloom on the head. On the home screen the widget
+leaves its line view empty and writes the clock into its description ("tnp|position|at|speed|duration|playing|accent"); the engine
+(NowPlayingSeekGlow) puts the shader view over it in the widget host's overlay. The Smart page card draws the same view itself.
+The engine-glass widget also gets a cover-coloured tint (Slab.tint) behind the glass.

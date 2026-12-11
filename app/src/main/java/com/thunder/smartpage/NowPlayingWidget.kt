@@ -87,14 +87,14 @@ class NowPlayingWidget : AppWidgetProvider() {
          */
         internal fun views(ctx: Context, s: NowPlaying.State?, wPx: Int, hPx: Int, engineGlass: Boolean = false): RemoteViews {
             val rv = RemoteViews(ctx.packageName, layoutFor(ctx, hPx))
-            if (engineGlass) rv.setImageViewResource(R.id.np_bg, android.R.color.transparent)
+            if (engineGlass) rv.setImageViewBitmap(R.id.np_bg, Slab.tint(ctx, s?.art, wPx, hPx))
             else rv.setImageViewBitmap(R.id.np_bg, Slab.get(ctx, s?.art, s?.title, wPx, hPx))
             rv.setImageViewBitmap(R.id.np_art, Slab.cover(ctx, s?.art))
             if (s != null) {
                 rv.setTextViewText(R.id.np_title, s.title.ifEmpty { "Unknown" })
                 rv.setTextViewText(R.id.np_artist, s.artist.ifEmpty { appName(ctx, s.pkg) })
                 rv.setTextViewText(R.id.np_app, appName(ctx, s.pkg))
-                progress(ctx, rv, s, wPx)
+                progress(ctx, rv, s, wPx, engineGlass)
                 rv.setTextViewText(R.id.np_length, if (s.duration > 0) clock(s.duration) else "--:--")
                 rv.setImageViewResource(R.id.np_play, if (s.playing) R.drawable.ic_np_pause else R.drawable.ic_np_play)
                 rv.setContentDescription(R.id.np_play, if (s.playing) "Pause" else "Play")
@@ -102,7 +102,10 @@ class NowPlayingWidget : AppWidgetProvider() {
                 rv.setTextViewText(R.id.np_title, "Nothing playing")
                 rv.setTextViewText(R.id.np_artist, "Tap to open your music")
                 rv.setTextViewText(R.id.np_app, "")
-                rv.setImageViewBitmap(R.id.np_seek, Seek.draw(ctx, seekWidth(ctx, wPx), 0f, Color.WHITE))
+                if (engineGlass) {
+                    rv.setImageViewBitmap(R.id.np_seek, Seek.blank())
+                    rv.setContentDescription(R.id.np_seek, Seek.desc(null))
+                } else rv.setImageViewBitmap(R.id.np_seek, Seek.draw(ctx, seekWidth(ctx, wPx), 0f, Color.WHITE))
                 rv.setChronometer(R.id.np_elapsed, android.os.SystemClock.elapsedRealtime(), null, false)
                 rv.setTextViewText(R.id.np_length, "--:--")
                 rv.setImageViewResource(R.id.np_play, R.drawable.ic_np_play)
@@ -119,10 +122,17 @@ class NowPlayingWidget : AppWidgetProvider() {
             if (hPx < 150 * ctx.resources.displayMetrics.density) R.layout.widget_now_playing_compact else R.layout.widget_now_playing
 
         /** The glowing line (coloured by the cover) and the seconds: the Chronometer counts on by itself while playing. */
-        internal fun progress(ctx: Context, rv: RemoteViews, s: NowPlaying.State, wPx: Int) {
+        internal fun progress(ctx: Context, rv: RemoteViews, s: NowPlaying.State, wPx: Int, engine: Boolean) {
             val now = s.positionNow()
-            val f = if (s.duration > 0) (now.toFloat() / s.duration).coerceIn(0f, 1f) else 0f
-            rv.setImageViewBitmap(R.id.np_seek, Seek.draw(ctx, seekWidth(ctx, wPx), f, Slab.accent(s.art)))
+            if (engine) {
+                // the line itself is drawn live (AGSL) over this view, by the launcher's engine or by the Smart page card; it only
+                // needs the player's clock, passed along in the description
+                rv.setImageViewBitmap(R.id.np_seek, Seek.blank())
+                rv.setContentDescription(R.id.np_seek, Seek.desc(s))
+            } else {
+                val f = if (s.duration > 0) (now.toFloat() / s.duration).coerceIn(0f, 1f) else 0f
+                rv.setImageViewBitmap(R.id.np_seek, Seek.draw(ctx, seekWidth(ctx, wPx), f, Slab.accent(s.art)))
+            }
             rv.setChronometer(R.id.np_elapsed, android.os.SystemClock.elapsedRealtime() - now, null, s.playing)
         }
 
@@ -170,7 +180,8 @@ class NowPlayingWidget : AppWidgetProvider() {
                         val (w, h) = sizeOf(c, id)
                         val rv = RemoteViews(c.packageName, layoutFor(c, h))
                         // re-sync the seconds too: the Chronometer drifts from the player over a long song
-                        progress(c, rv, s, w)
+                        val glass = try { mgr.getAppWidgetOptions(id).getBoolean("thunder_glass", false) } catch (_: Throwable) { false }
+                        progress(c, rv, s, w, glass)
                         try { mgr.partiallyUpdateAppWidget(id, rv) } catch (_: Throwable) { }
                     }
                 }
@@ -273,6 +284,45 @@ internal object Slab {
         return out
     }
 
+    private var tintKey: String? = null
+    private var tintBmp: Bitmap? = null
+
+    /**
+     * The tint behind the engine's glass: the cover's colour, deeper, washing from the top left to the bottom right, a little shade
+     * at the bottom so the white text and buttons read, a faint sheen on top. Drawn small and stretched (it is only a soft wash).
+     */
+    fun tint(ctx: Context, art: Bitmap?, wIn: Int, hIn: Int): Bitmap {
+        val d = ctx.resources.displayMetrics.density
+        val k = 0.35f
+        val w = (wIn * k).roundToInt().coerceAtLeast(8)
+        val h = (hIn * k).roundToInt().coerceAtLeast(8)
+        val id = "${art?.generationId}|${art?.width}|$w|$h"
+        tintBmp?.let { if (id == tintKey) return it }
+        val hsv = FloatArray(3)
+        val base = if (art == null) Color.rgb(70, 120, 210) else accent(art)
+        Color.colorToHSV(base, hsv)
+        hsv[1] = max(hsv[1], 0.45f)
+        hsv[2] = hsv[2].coerceIn(0.55f, 0.8f)
+        val c = Color.HSVToColor(hsv)
+        val cr = Color.red(c); val cg = Color.green(c); val cb = Color.blue(c)
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(out)
+        val r = 28f * d * k
+        val rect = RectF(0f, 0f, w.toFloat(), h.toFloat())
+        cv.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), Color.argb(120, cr, cg, cb), Color.argb(46, cr, cg, cb), Shader.TileMode.CLAMP)
+        })
+        cv.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, h * 0.45f, 0f, h.toFloat(), Color.TRANSPARENT, Color.argb(64, 0, 0, 0), Shader.TileMode.CLAMP)
+        })
+        cv.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, 0f, h * 0.35f, Color.argb(26, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        })
+        tintKey = id
+        tintBmp = out
+        return out
+    }
+
     private var accentKey: Int = Int.MIN_VALUE
     private var accentColor = Color.WHITE
 
@@ -342,6 +392,16 @@ internal object Slab {
  * streaming through the glass, with a bright bloom at the head itself.
  */
 internal object Seek {
+    private val clear: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
+
+    /** An empty picture for the line's view when the line is drawn live over it. */
+    fun blank(): Bitmap = clear
+
+    /** The player's clock for the live line: "tnp|position|at|speed|duration|playing|accent", read back by the engine in the launcher. */
+    fun desc(s: NowPlaying.State?): String =
+        if (s == null) "tnp|0|0|1|0|0|${Slab.accent(null) and 0xFFFFFF}"
+        else "tnp|${s.position}|${s.at}|${s.speed}|${s.duration}|${if (s.playing) 1 else 0}|${Slab.accent(s.art) and 0xFFFFFF}"
+
     fun draw(ctx: Context, wPx: Int, f: Float, accent: Int): Bitmap {
         val d = ctx.resources.displayMetrics.density
         val w = wPx.coerceAtLeast(2)
