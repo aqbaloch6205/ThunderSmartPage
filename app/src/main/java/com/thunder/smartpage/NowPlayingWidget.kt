@@ -85,18 +85,22 @@ class NowPlayingWidget : AppWidgetProvider() {
          */
         internal fun views(ctx: Context, s: NowPlaying.State?, wPx: Int, hPx: Int, engineGlass: Boolean = false): RemoteViews {
             val rv = RemoteViews(ctx.packageName, R.layout.widget_now_playing)
-            if (engineGlass) rv.setImageViewResource(R.id.np_bg, android.R.color.transparent) else rv.setImageViewBitmap(R.id.np_bg, Slab.get(ctx, s?.art, s?.title, wPx, hPx))
+            if (engineGlass) rv.setImageViewResource(R.id.np_bg, android.R.color.transparent)
+            else rv.setImageViewBitmap(R.id.np_bg, Slab.get(ctx, s?.art, s?.title, wPx, hPx))
+            rv.setImageViewBitmap(R.id.np_art, Slab.cover(ctx, s?.art))
             if (s != null) {
                 rv.setTextViewText(R.id.np_title, s.title.ifEmpty { "Unknown" })
-                rv.setTextViewText(R.id.np_artist, listOf(s.artist, appName(ctx, s.pkg)).filter { it.isNotEmpty() }.distinct().joinToString("  ·  "))
-                progress(rv, s)
+                rv.setTextViewText(R.id.np_artist, s.artist.ifEmpty { appName(ctx, s.pkg) })
+                rv.setTextViewText(R.id.np_app, appName(ctx, s.pkg))
+                progress(ctx, rv, s, wPx)
                 rv.setTextViewText(R.id.np_length, if (s.duration > 0) clock(s.duration) else "--:--")
                 rv.setImageViewResource(R.id.np_play, if (s.playing) R.drawable.ic_np_pause else R.drawable.ic_np_play)
                 rv.setContentDescription(R.id.np_play, if (s.playing) "Pause" else "Play")
             } else {
                 rv.setTextViewText(R.id.np_title, "Nothing playing")
                 rv.setTextViewText(R.id.np_artist, "Tap to open your music")
-                rv.setProgressBar(R.id.np_progress, 1000, 0, false)
+                rv.setTextViewText(R.id.np_app, "")
+                rv.setImageViewBitmap(R.id.np_seek, Seek.draw(ctx, seekWidth(ctx, wPx), 0f, Color.WHITE))
                 rv.setChronometer(R.id.np_elapsed, android.os.SystemClock.elapsedRealtime(), null, false)
                 rv.setTextViewText(R.id.np_length, "--:--")
                 rv.setImageViewResource(R.id.np_play, R.drawable.ic_np_play)
@@ -108,12 +112,18 @@ class NowPlayingWidget : AppWidgetProvider() {
             return rv
         }
 
-        /** The line, and the seconds: the Chronometer counts on by itself while playing, so the seconds tick without updates. */
-        private fun progress(rv: RemoteViews, s: NowPlaying.State) {
+        /** The glowing line (coloured by the cover) and the seconds: the Chronometer counts on by itself while playing. */
+        internal fun progress(ctx: Context, rv: RemoteViews, s: NowPlaying.State, wPx: Int) {
             val now = s.positionNow()
-            val p = if (s.duration > 0) (now * 1000 / s.duration).toInt().coerceIn(0, 1000) else 0
-            rv.setProgressBar(R.id.np_progress, 1000, p, false)
+            val f = if (s.duration > 0) (now.toFloat() / s.duration).coerceIn(0f, 1f) else 0f
+            rv.setImageViewBitmap(R.id.np_seek, Seek.draw(ctx, seekWidth(ctx, wPx), f, Slab.accent(s.art)))
             rv.setChronometer(R.id.np_elapsed, android.os.SystemClock.elapsedRealtime() - now, null, s.playing)
+        }
+
+        /** The line's width in the layout: widget minus padding, the two times and their margins. */
+        private fun seekWidth(ctx: Context, wPx: Int): Int {
+            val d = ctx.resources.displayMetrics.density
+            return (wPx - (36 + 16 + 2 * 40) * d).toInt().coerceAtLeast((60 * d).toInt())
         }
 
         private fun clock(ms: Long): String {
@@ -153,7 +163,7 @@ class NowPlayingWidget : AppWidgetProvider() {
                     for (id in allIds(c)) {
                         val rv = RemoteViews(c.packageName, R.layout.widget_now_playing)
                         // re-sync the seconds too: the Chronometer drifts from the player over a long song
-                        progress(rv, s)
+                        progress(c, rv, s, sizeOf(c, id).first)
                         try { mgr.partiallyUpdateAppWidget(id, rv) } catch (_: Throwable) { }
                     }
                 }
@@ -256,13 +266,42 @@ internal object Slab {
         return out
     }
 
-    /** The cover: rounded, with a thin glass rim. No art: a glass note mark. */
-    fun cover(ctx: Context, art: Bitmap?, hPx: Int): Bitmap {
+    private var accentKey: Int = Int.MIN_VALUE
+    private var accentColor = Color.WHITE
+
+    /**
+     * The cover's light: its most vivid colour (saturation x brightness over a 12 x 12 sample), lifted so it glows on glass.
+     * Warm white when there is no cover or it is grey.
+     */
+    fun accent(art: Bitmap?): Int {
+        if (art == null) return Color.rgb(255, 236, 214)
+        val key = art.generationId * 31 + art.width
+        if (key == accentKey) return accentColor
+        val small = Bitmap.createScaledBitmap(art, 12, 12, true)
+        val hsv = FloatArray(3)
+        var best = 0f
+        var pick = Color.rgb(255, 236, 214)
+        for (y in 0 until 12) for (x in 0 until 12) {
+            Color.colorToHSV(small.getPixel(x, y), hsv)
+            val score = hsv[1] * hsv[2]
+            if (score > best) { best = score; pick = small.getPixel(x, y) }
+        }
+        if (best < 0.12f) pick = Color.rgb(255, 236, 214)
+        Color.colorToHSV(pick, hsv)
+        hsv[1] = hsv[1].coerceIn(0f, 0.75f)
+        hsv[2] = max(hsv[2], 0.95f)
+        accentKey = key
+        accentColor = Color.HSVToColor(hsv)
+        return accentColor
+    }
+
+    /** The cover: 56 dp, rounded, a soft inner shade at the bottom and a thin glass rim. No art: a glass note mark. */
+    fun cover(ctx: Context, art: Bitmap?): Bitmap {
         val d = ctx.resources.displayMetrics.density
-        val size = min(hPx, (180 * d).roundToInt()).coerceAtLeast(48)
+        val size = (56 * d).roundToInt()
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
-        val r = 18f * d * size / (110f * d)
+        val r = 14f * d
         val rect = RectF(0f, 0f, size.toFloat(), size.toFloat())
         if (art != null) {
             val s = max(size / art.width.toFloat(), size / art.height.toFloat())
@@ -270,19 +309,63 @@ internal object Slab {
             c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 shader = BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).also { it.setLocalMatrix(m) }
             })
+            c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(0f, size * 0.55f, 0f, size.toFloat(), Color.TRANSPARENT, Color.argb(60, 0, 0, 0), Shader.TileMode.CLAMP)
+            })
         } else {
-            c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(46, 255, 255, 255) })
-            // a simple note: stem, flag and head
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 255, 255, 255) }
+            c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(50, 255, 255, 255) })
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(225, 255, 255, 255) }
             val u = size / 100f
-            c.drawCircle(40 * u, 66 * u, 11 * u, p)
-            c.drawRect(48 * u, 28 * u, 53 * u, 66 * u, p)
-            c.drawRoundRect(RectF(48 * u, 28 * u, 70 * u, 38 * u), 4 * u, 4 * u, p)
+            c.drawCircle(42 * u, 66 * u, 11 * u, p)
+            c.drawRect(49 * u, 28 * u, 54 * u, 66 * u, p)
+            c.drawRoundRect(RectF(49 * u, 28 * u, 70 * u, 38 * u), 4 * u, 4 * u, p)
         }
-        val sw = max(1f, 1.1f * d)
+        val sw = max(1f, 1f * d)
         c.drawRoundRect(RectF(rect).apply { inset(sw / 2f, sw / 2f) }, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeWidth = sw
-            shader = LinearGradient(0f, 0f, size.toFloat(), size.toFloat(), Color.argb(150, 255, 255, 255), Color.argb(30, 255, 255, 255), Shader.TileMode.CLAMP)
+            shader = LinearGradient(0f, 0f, size.toFloat(), size.toFloat(), Color.argb(170, 255, 255, 255), Color.argb(35, 255, 255, 255), Shader.TileMode.CLAMP)
+        })
+        return out
+    }
+}
+
+/**
+ * The ColorOS-style line: a faint track, the played part lit in the cover's colour getting whiter toward the head, and at the head a
+ * light "wing": a long soft flare trailing back along the line with a bright core, as if the line were glowing through the glass.
+ */
+internal object Seek {
+    fun draw(ctx: Context, wPx: Int, f: Float, accent: Int): Bitmap {
+        val d = ctx.resources.displayMetrics.density
+        val w = wPx.coerceAtLeast(2)
+        val h = (18 * d).roundToInt()
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val cy = h / 2f
+        val th = 3.2f * d
+        val pad = th / 2f
+        val track = RectF(pad, cy - th / 2f, w - pad, cy + th / 2f)
+        c.drawRoundRect(track, th, th, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(56, 255, 255, 255) })
+        if (f <= 0f) return out
+        val head = pad + (w - 2 * pad) * f
+        val ar = Color.red(accent); val ag = Color.green(accent); val ab = Color.blue(accent)
+        // played part: the cover's colour, fainter at the start, nearly white at the head
+        c.drawRoundRect(RectF(pad, track.top, head, track.bottom), th, th, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(pad, 0f, head, 0f,
+                intArrayOf(Color.argb(90, ar, ag, ab), Color.argb(220, ar, ag, ab), Color.WHITE), floatArrayOf(0f, 0.7f, 1f), Shader.TileMode.CLAMP)
+        })
+        // the wing: a stretched glow that trails back from the head
+        val wing = 46f * d
+        c.save()
+        c.translate(head - wing * 0.35f, cy)
+        c.scale(1f, 0.16f)
+        c.drawCircle(0f, 0f, wing, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(0f, 0f, wing, intArrayOf(Color.argb(150, ar, ag, ab), Color.argb(60, ar, ag, ab), Color.TRANSPARENT), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+        })
+        c.restore()
+        // bright core at the head
+        val core = 6f * d
+        c.drawCircle(head, cy, core, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(head, cy, core, intArrayOf(Color.WHITE, Color.argb(120, 255, 255, 255), Color.TRANSPARENT), floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP)
         })
         return out
     }

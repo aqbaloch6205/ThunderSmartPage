@@ -889,12 +889,22 @@ internal class PageContent(
 
     /** Now playing: the home widget's own views (RemoteViews applied here), kept in step with the music while the card is shown. */
     private fun nowPlayingCard(): View {
-        val box = FrameLayout(activity).apply { tag = 4 }
-        val hPx = dpi(150f)
+        val box = FrameLayout(activity).apply { tag = 4; isClickable = true }
+        pressable(box)
+        val hPx = dpi(186f)
         fun show() {
             val w = box.width.takeIf { it > 0 } ?: (activity.resources.displayMetrics.widthPixels - dpi(32f))
+            // the page's own glass card, washed with the cover's colour (and a little darker by day, the text is white)
+            val st = NowPlaying.state
+            val acc = Slab.accent(st?.art)
+            fun a(c: Int, al: Int) = Color.argb(al, Color.red(c), Color.green(c), Color.blue(c))
+            box.background = android.graphics.drawable.LayerDrawable(arrayOf(
+                frost(dp(28f), false),
+                GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(a(acc, if (st != null) 70 else 30), a(acc, 18))).apply { cornerRadius = dp(28f) },
+                GradientDrawable().apply { cornerRadius = dp(28f); setColor(if (night) Color.argb(30, 0, 0, 0) else Color.argb(80, 20, 22, 30)) }
+            ))
             try {
-                val v = NowPlayingWidget.views(activity, NowPlaying.state, w, hPx).apply(activity, box)
+                val v = NowPlayingWidget.views(activity, st, w, hPx, engineGlass = true).apply(activity, box)
                 box.removeAllViews()
                 box.addView(v, FrameLayout.LayoutParams(-1, hPx))
             } catch (t: Throwable) { GlassLog.e("now playing card failed", t) }
