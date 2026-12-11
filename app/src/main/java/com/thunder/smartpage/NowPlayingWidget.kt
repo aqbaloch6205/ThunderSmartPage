@@ -288,36 +288,49 @@ internal object Slab {
     private var tintBmp: Bitmap? = null
 
     /**
-     * The tint behind the engine's glass: the cover's colour, deeper, washing from the top left to the bottom right, a little shade
-     * at the bottom so the white text and buttons read, a faint sheen on top. Drawn small and stretched (it is only a soft wash).
+     * The widget's backdrop behind the engine's glass: the cover itself, blurred and filling the card (like ColorOS' player), a little
+     * deeper and more saturated, with shade toward the bottom so the white text and buttons read. No cover: a Thunder blue wash.
+     * Drawn small and stretched up (that is the blur); the engine's glass (blur, refraction, rim) sits on top of it.
      */
     fun tint(ctx: Context, art: Bitmap?, wIn: Int, hIn: Int): Bitmap {
         val d = ctx.resources.displayMetrics.density
-        val k = 0.35f
+        val k = 0.4f
         val w = (wIn * k).roundToInt().coerceAtLeast(8)
         val h = (hIn * k).roundToInt().coerceAtLeast(8)
         val id = "${art?.generationId}|${art?.width}|$w|$h"
         tintBmp?.let { if (id == tintKey) return it }
-        val hsv = FloatArray(3)
-        val base = if (art == null) Color.rgb(70, 120, 210) else accent(art)
-        Color.colorToHSV(base, hsv)
-        hsv[1] = max(hsv[1], 0.45f)
-        hsv[2] = hsv[2].coerceIn(0.55f, 0.8f)
-        val c = Color.HSVToColor(hsv)
-        val cr = Color.red(c); val cg = Color.green(c); val cb = Color.blue(c)
+        val body = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val bc = Canvas(body)
+        if (art != null) {
+            // fill the card with the cover (centre crop), blurred by shrinking to a few pixels and stretching back, twice
+            val s = max(w / art.width.toFloat(), h / art.height.toFloat())
+            val fit = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            Canvas(fit).drawBitmap(art, Matrix().apply { setScale(s, s); postTranslate((w - art.width * s) / 2f, (h - art.height * s) / 2f) },
+                Paint(Paint.FILTER_BITMAP_FLAG))
+            val tiny = Bitmap.createScaledBitmap(fit, 16, max(2, (16f * h / w).roundToInt()), true)
+            val mid = Bitmap.createScaledBitmap(tiny, 48, max(4, (48f * h / w).roundToInt()), true)
+            val cm = ColorMatrix().apply { setSaturation(1.25f) }
+            cm.postConcat(ColorMatrix(floatArrayOf(0.8f, 0f, 0f, 0f, 0f, 0f, 0.8f, 0f, 0f, 0f, 0f, 0f, 0.8f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
+            bc.drawBitmap(Bitmap.createScaledBitmap(mid, w, h, true), 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(cm) })
+            fit.recycle()
+        } else {
+            bc.drawPaint(Paint().apply {
+                shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), Color.rgb(70, 120, 210), Color.rgb(28, 52, 110), Shader.TileMode.CLAMP)
+            })
+        }
+        // shade toward the bottom (text and buttons sit there) and a little over the whole card
+        bc.drawPaint(Paint().apply {
+            shader = LinearGradient(0f, h * 0.2f, 0f, h.toFloat(), Color.argb(0, 0, 0, 0), Color.argb(110, 0, 0, 0), Shader.TileMode.CLAMP)
+        })
+        bc.drawColor(Color.argb(34, 0, 0, 0))
+
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val cv = Canvas(out)
         val r = 28f * d * k
-        val rect = RectF(0f, 0f, w.toFloat(), h.toFloat())
-        cv.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), Color.argb(120, cr, cg, cb), Color.argb(46, cr, cg, cb), Shader.TileMode.CLAMP)
+        // a touch see-through so the glass still reads through it
+        Canvas(out).drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = BitmapShader(body, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP); alpha = 225
         })
-        cv.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, h * 0.45f, 0f, h.toFloat(), Color.TRANSPARENT, Color.argb(64, 0, 0, 0), Shader.TileMode.CLAMP)
-        })
-        cv.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, 0f, h * 0.35f, Color.argb(26, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-        })
+        body.recycle()
         tintKey = id
         tintBmp = out
         return out

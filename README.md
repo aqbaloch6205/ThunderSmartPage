@@ -82,3 +82,5 @@ the head in the cover's colour (point far behind, widest at the head, slight shi
 leaves its line view empty and writes the clock into its description ("tnp|position|at|speed|duration|playing|accent"); the engine
 (NowPlayingSeekGlow) puts the shader view over it in the widget host's overlay. The Smart page card draws the same view itself.
 The engine-glass widget also gets a cover-coloured tint (Slab.tint) behind the glass.
+
+Now playing v7: the backdrop behind the glass is the cover itself, blurred and filling the card (Slab.tint). The line: crisp cone flare (no blur, no head dot), played bar with a square cut at the head.
