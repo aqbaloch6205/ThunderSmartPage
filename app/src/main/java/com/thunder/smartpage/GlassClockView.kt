@@ -40,7 +40,7 @@ internal class GlassClockView(context: Context, private val night: Boolean) : Vi
     /** The page opened (or came back): the clock comes into focus and settles, like on the home screen. */
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        if (visibility == VISIBLE) { if (image != null) intro() else introPending = true }
+        if (visibility == VISIBLE) { if (image != null) intro() else introPending = true; render() } // render: the style may have changed
     }
 
     private var introPending = true

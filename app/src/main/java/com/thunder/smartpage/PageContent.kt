@@ -890,7 +890,8 @@ internal class PageContent(
         val v = GlassClockView(activity, night).apply {
             isClickable = true
             tag = 4
-            setOnClickListener { launch(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
+            // same sheet as on home: open Clock, or change the glass style
+            setOnClickListener { launch(Intent(activity, GlassClockStyleActivity::class.java).putExtra(GlassClockStyleActivity.EXTRA_FROM_TAP, true)) }
         }
         pressable(v)
         return FrameLayout(activity).apply {

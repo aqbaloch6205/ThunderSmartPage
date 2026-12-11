@@ -114,10 +114,16 @@ class LiquidGlassClockWidget : AppWidgetProvider() {
         val rv = RemoteViews(ctx.packageName, R.layout.widget_glass_clock)
         rv.setImageViewBitmap(R.id.gc_image, image)
         rv.setContentDescription(R.id.gc_image, DateFormat.getTimeFormat(ctx).format(Date()))
+        // tap: the clock's own sheet (open Clock, glass style): many launchers show no "widget settings" on long-press
         rv.setOnClickPendingIntent(
             R.id.gc_root,
             PendingIntent.getActivity(
-                ctx, 0, Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                ctx, id,
+                Intent(ctx, GlassClockStyleActivity::class.java)
+                    .setData(android.net.Uri.parse("thunder://glassclock/$id"))
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    .putExtra(GlassClockStyleActivity.EXTRA_FROM_TAP, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
         )
@@ -231,7 +237,7 @@ internal object GlassClock {
         val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = face; textAlign = Paint.Align.LEFT; letterSpacing = -0.035f }
         tp.textSize = h * 0.66f
         val dp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 650, false)
+            typeface = Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 700, false)
             textAlign = Paint.Align.LEFT
             letterSpacing = 0.01f
         }
@@ -239,7 +245,7 @@ internal object GlassClock {
         val db = Rect()
         val gap = 8f * density
         fun measure() {
-            dp.textSize = (tp.textSize * 0.2f).coerceIn(14f * density, 26f * density)
+            dp.textSize = (tp.textSize * 0.23f).coerceIn(16f * density, 30f * density)
             tp.getTextBounds(time, 0, time.length, tb)
             dp.getTextBounds(date, 0, date.length, db)
         }
@@ -270,8 +276,8 @@ internal object GlassClock {
         } else {
             softShadow(out, w, h, density, shadowAlpha, both)
             glassClassic(src, out, w, h, density, timeH, tint, timeBase + tb.top, timeH, timeOnly)
-            // the date is thin: give it a firmer tint so it reads as glass and stays legible
-            glassClassic(src, out, w, h, density, db.height() * 1.6f, min(0.75f, tint + 0.25f), dateBase + db.top, db.height().toFloat(), dateOnly)
+            // the date's strokes are thin: same clear glass as the time (no extra white, that made it look printed), edges tuned to its size
+            glassClassic(src, out, w, h, density, db.height() * 1.25f, tint * 0.85f, dateBase + db.top, db.height().toFloat(), dateOnly)
         }
         return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
     }

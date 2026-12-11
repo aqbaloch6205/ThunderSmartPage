@@ -21,6 +21,10 @@ import android.widget.TextView
  */
 class GlassClockStyleActivity : Activity() {
 
+    companion object {
+        const val EXTRA_FROM_TAP = "from_tap"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val id = intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID) ?: AppWidgetManager.INVALID_APPWIDGET_ID
@@ -37,6 +41,22 @@ class GlassClockStyleActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding((22 * d).toInt(), (22 * d).toInt(), (22 * d).toInt(), (16 * d).toInt())
             background = GradientDrawable().apply { cornerRadius = 28 * d; setColor(if (night) Color.rgb(28, 30, 38) else Color.rgb(246, 248, 252)) }
+        }
+        if (intent?.getBooleanExtra(EXTRA_FROM_TAP, false) == true) {
+            // tapped on the home screen: the clock app first, the style under it
+            root.addView(TextView(this).apply {
+                text = "Open Clock"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                gravity = Gravity.CENTER
+                setPadding(0, (14 * d).toInt(), 0, (14 * d).toInt())
+                background = GradientDrawable().apply { cornerRadius = 20 * d; setColor(accent) }
+                setOnClickListener {
+                    try { startActivity(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) { }
+                    finish()
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (18 * d).toInt() })
         }
         root.addView(TextView(this).apply {
             text = "Glass style"
