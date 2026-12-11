@@ -73,3 +73,5 @@ Now playing v3: a "THUNDER OS" brand line (bolt + name) on top, the cover (round
 glowing line: the played part takes the cover's most vivid colour and turns white toward the head, where a soft "wing" of light
 trails back along the line. Short widgets (under ~150 dp high) use a compact layout that still shows the cover, brand, play / next /
 previous and the line. The stock picker shows a sample preview (previewLayout); the Thunder picker preview carries the brand too.
+
+Now playing v5: the line's glow is a ColorOS-style flare: the played part fades in from nothing to white at the head, a soft wedge of the cover's colour fans back from the head, and a bloom sits on the head. Seek bitmap is 24 dp high to hold it.

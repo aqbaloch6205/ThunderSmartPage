@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
@@ -15,6 +16,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -335,42 +337,50 @@ internal object Slab {
 }
 
 /**
- * The ColorOS-style line: a faint track, the played part lit in the cover's colour getting whiter toward the head, and at the head a
- * light "wing": a long soft flare trailing back along the line with a bright core, as if the line were glowing through the glass.
+ * The ColorOS-style line: a faint track; the played part fades in from nothing and is white-hot at the head; and from the head a
+ * warm flare in the cover's colour fans back along the line (a thin point far back, wide and bright at the head), like light
+ * streaming through the glass, with a bright bloom at the head itself.
  */
 internal object Seek {
     fun draw(ctx: Context, wPx: Int, f: Float, accent: Int): Bitmap {
         val d = ctx.resources.displayMetrics.density
         val w = wPx.coerceAtLeast(2)
-        val h = (18 * d).roundToInt()
+        val h = (24 * d).roundToInt()
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         val cy = h / 2f
-        val th = 3.2f * d
+        val th = 4f * d
         val pad = th / 2f
         val track = RectF(pad, cy - th / 2f, w - pad, cy + th / 2f)
-        c.drawRoundRect(track, th, th, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(56, 255, 255, 255) })
+        c.drawRoundRect(track, th, th, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(60, 255, 255, 255) })
         if (f <= 0f) return out
         val head = pad + (w - 2 * pad) * f
         val ar = Color.red(accent); val ag = Color.green(accent); val ab = Color.blue(accent)
-        // played part: the cover's colour, fainter at the start, nearly white at the head
+        // a lighter tone of the cover colour for the hot part
+        val hr = (ar + 255) / 2; val hg = (ag + 255) / 2; val hb = (ab + 255) / 2
+        val flare = min(head, 84f * d)
+        val tail = head - flare
+        // 1) the flare: a wedge, point at the back, wide at the head, softened
+        val wedge = Path().apply {
+            moveTo(tail, cy)
+            lineTo(head, cy - 8f * d)
+            lineTo(head, cy + 8f * d)
+            close()
+        }
+        c.drawPath(wedge, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(tail, 0f, head, 0f,
+                intArrayOf(Color.argb(0, ar, ag, ab), Color.argb(70, ar, ag, ab), Color.argb(190, hr, hg, hb)), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+            maskFilter = BlurMaskFilter(4.5f * d, BlurMaskFilter.Blur.NORMAL)
+        })
+        // 2) the played line: invisible at the start, the cover's tone, white at the head
         c.drawRoundRect(RectF(pad, track.top, head, track.bottom), th, th, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(pad, 0f, head, 0f,
-                intArrayOf(Color.argb(90, ar, ag, ab), Color.argb(220, ar, ag, ab), Color.WHITE), floatArrayOf(0f, 0.7f, 1f), Shader.TileMode.CLAMP)
+                intArrayOf(Color.argb(40, hr, hg, hb), Color.argb(200, hr, hg, hb), Color.WHITE), floatArrayOf(0f, 0.65f, 1f), Shader.TileMode.CLAMP)
         })
-        // the wing: a stretched glow that trails back from the head
-        val wing = 46f * d
-        c.save()
-        c.translate(head - wing * 0.35f, cy)
-        c.scale(1f, 0.16f)
-        c.drawCircle(0f, 0f, wing, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(0f, 0f, wing, intArrayOf(Color.argb(150, ar, ag, ab), Color.argb(60, ar, ag, ab), Color.TRANSPARENT), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
-        })
-        c.restore()
-        // bright core at the head
-        val core = 6f * d
-        c.drawCircle(head, cy, core, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(head, cy, core, intArrayOf(Color.WHITE, Color.argb(120, 255, 255, 255), Color.TRANSPARENT), floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP)
+        // 3) bloom at the head
+        val bloom = 11f * d
+        c.drawCircle(head, cy, bloom, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(head, cy, bloom, intArrayOf(Color.argb(235, 255, 255, 255), Color.argb(110, hr, hg, hb), Color.TRANSPARENT), floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP)
         })
         return out
     }

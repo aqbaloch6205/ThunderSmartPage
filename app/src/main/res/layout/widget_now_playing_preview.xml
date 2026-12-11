@@ -133,7 +133,7 @@
                 android:id="@+id/np_seek"
                 android:src="@drawable/np_preview_seek"
                 android:layout_width="0dp"
-                android:layout_height="18dp"
+                android:layout_height="24dp"
                 android:layout_marginStart="8dp"
                 android:layout_marginEnd="8dp"
                 android:layout_weight="1"

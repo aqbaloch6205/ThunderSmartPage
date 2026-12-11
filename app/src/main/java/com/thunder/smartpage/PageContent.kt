@@ -891,7 +891,7 @@ internal class PageContent(
     private fun nowPlayingCard(): View {
         val box = FrameLayout(activity).apply { tag = 4; isClickable = true }
         pressable(box)
-        val hPx = dpi(186f)
+        val hPx = dpi(194f)
         fun show() {
             val w = box.width.takeIf { it > 0 } ?: (activity.resources.displayMetrics.widthPixels - dpi(32f))
             // the page's own glass card, washed with the cover's colour (and a little darker by day, the text is white)
