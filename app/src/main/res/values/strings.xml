@@ -6,4 +6,6 @@
     <string name="premium_clock_center_desc">Fluid ColorOS 17 style clock, centered: big two-tone time and the date</string>
     <string name="glass_clock_label">Liquid glass clock</string>
     <string name="glass_clock_desc">Big time and date made of liquid glass over your wallpaper, like the Thunder lockscreen clock</string>
+    <string name="now_playing_label">Now playing</string>
+    <string name="now_playing_desc">What is playing, on a glass slab tinted by the album art, with play, next and previous</string>
 </resources>

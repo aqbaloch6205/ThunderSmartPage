@@ -55,3 +55,9 @@ glass bends the part of the wallpaper that is really behind it. Live wallpaper /
 Styles: long-press the widget -> widget settings ("Glass style"): Classic glass (engine lockscreen look) or Dome glass (rounded
 rods, lens refraction, caustic shadow). The date is glass too. The engine plays a focus-in + liquid settle when the phone is
 unlocked, when home comes back and when the clock's page swings into view; the Smart page card does the same when the page opens.
+
+## Now playing (widget)
+Thunder picker or stock picker -> "Now playing" (4x2). A glass slab tinted by the album art (art blurred to its colours, lit from
+inside, top sheen, bright rim), the cover, app / title / artist, a live progress line (every 4 s while playing and the screen is on)
+and glass play / next / previous. Tap opens the playing app (nothing playing: your music app). Media access needs
+MEDIA_CONTENT_CONTROL (privapp xml); a plain install can use Notification access for "Thunder now playing" instead.

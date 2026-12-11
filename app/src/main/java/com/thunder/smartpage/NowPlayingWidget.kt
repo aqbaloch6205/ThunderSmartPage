@@ -1,0 +1,277 @@
+package com.thunder.smartpage
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.widget.RemoteViews
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/**
+ * "Now playing" in Thunder glass: a frosted slab tinted by the album art (the art blurred and lit from inside, a bright rim, a top
+ * sheen), the cover with a soft glow, title / artist, a thin live progress line and glass transport buttons.
+ * The slab is a picture redrawn when the song changes; text, progress and buttons are real views so they stay crisp and tappable.
+ */
+class NowPlayingWidget : AppWidgetProvider() {
+
+    override fun onEnabled(context: Context) = Live.start(context)
+
+    override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
+        Live.start(context)
+        Live.push(context, ids)
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, mgr: AppWidgetManager, id: Int, newOptions: Bundle?) {
+        Live.start(context)
+        Live.push(context, intArrayOf(id), force = true)
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+            ACTION_PLAY, ACTION_NEXT, ACTION_PREV, ACTION_OPEN -> {
+                Live.start(context)
+                when (intent.action) {
+                    ACTION_PLAY -> NowPlaying.playPause()
+                    ACTION_NEXT -> NowPlaying.next()
+                    ACTION_PREV -> NowPlaying.previous()
+                    ACTION_OPEN -> if (NowPlaying.state != null) NowPlaying.openApp(context) else openMusic(context)
+                }
+            }
+            else -> super.onReceive(context, intent)
+        }
+    }
+
+    private fun openMusic(ctx: Context) {
+        try {
+            ctx.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Throwable) { }
+    }
+
+    companion object {
+        private const val ACTION_PLAY = "com.thunder.smartpage.NP_PLAY"
+        private const val ACTION_NEXT = "com.thunder.smartpage.NP_NEXT"
+        private const val ACTION_PREV = "com.thunder.smartpage.NP_PREV"
+        private const val ACTION_OPEN = "com.thunder.smartpage.NP_OPEN"
+
+        private fun action(ctx: Context, a: String, code: Int): PendingIntent = PendingIntent.getBroadcast(
+            ctx, code, Intent(ctx, NowPlayingWidget::class.java).setAction(a),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        /** The widget's views for [s] at [wPx] x [hPx]; also used by the Smart page card. */
+        internal fun views(ctx: Context, s: NowPlaying.State?, wPx: Int, hPx: Int): RemoteViews {
+            val rv = RemoteViews(ctx.packageName, R.layout.widget_now_playing)
+            rv.setImageViewBitmap(R.id.np_bg, Slab.get(ctx, s?.art, s?.title, wPx, hPx))
+            if (s != null) {
+                rv.setImageViewBitmap(R.id.np_art, Slab.cover(ctx, s.art, hPx))
+                rv.setTextViewText(R.id.np_title, s.title.ifEmpty { "Unknown" })
+                rv.setTextViewText(R.id.np_artist, s.artist)
+                rv.setTextViewText(R.id.np_app, appName(ctx, s.pkg))
+                progress(rv, s)
+                rv.setImageViewResource(R.id.np_play, if (s.playing) R.drawable.ic_np_pause else R.drawable.ic_np_play)
+                rv.setContentDescription(R.id.np_play, if (s.playing) "Pause" else "Play")
+            } else {
+                rv.setImageViewBitmap(R.id.np_art, Slab.cover(ctx, null, hPx))
+                rv.setTextViewText(R.id.np_title, "Nothing playing")
+                rv.setTextViewText(R.id.np_artist, "Tap to open your music")
+                rv.setTextViewText(R.id.np_app, "Thunder OS")
+                rv.setProgressBar(R.id.np_progress, 1000, 0, false)
+                rv.setImageViewResource(R.id.np_play, R.drawable.ic_np_play)
+            }
+            rv.setOnClickPendingIntent(R.id.np_root, action(ctx, ACTION_OPEN, 10))
+            rv.setOnClickPendingIntent(R.id.np_play, action(ctx, ACTION_PLAY, 11))
+            rv.setOnClickPendingIntent(R.id.np_next, action(ctx, ACTION_NEXT, 12))
+            rv.setOnClickPendingIntent(R.id.np_prev, action(ctx, ACTION_PREV, 13))
+            return rv
+        }
+
+        private fun progress(rv: RemoteViews, s: NowPlaying.State) {
+            val p = if (s.duration > 0) (s.positionNow() * 1000 / s.duration).toInt().coerceIn(0, 1000) else 0
+            rv.setProgressBar(R.id.np_progress, 1000, p, false)
+        }
+
+        private fun appName(ctx: Context, pkg: String): String = try {
+            ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Throwable) { pkg }
+
+        internal fun sizeOf(ctx: Context, id: Int): Pair<Int, Int> {
+            val o = AppWidgetManager.getInstance(ctx).getAppWidgetOptions(id)
+            val d = ctx.resources.displayMetrics.density
+            val w = (o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320) * d).roundToInt().coerceAtLeast(120)
+            val h = (o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 160) * d).roundToInt().coerceAtLeast(80)
+            return w to h
+        }
+    }
+
+    /** Keeps the widgets in step with the music: full update when the song or state changes, the progress line every few seconds. */
+    internal object Live {
+        private val main = Handler(Looper.getMainLooper())
+        private var app: Context? = null
+        private var lastKey: String? = null
+
+        private val changed: () -> Unit = { app?.let { push(it, allIds(it)) } }
+
+        private val tick = object : Runnable {
+            override fun run() {
+                val c = app ?: return
+                val s = NowPlaying.state
+                if (s == null || !s.playing) return
+                val pm = c.getSystemService(PowerManager::class.java)
+                if (pm?.isInteractive != false) {
+                    val mgr = AppWidgetManager.getInstance(c)
+                    for (id in allIds(c)) {
+                        val rv = RemoteViews(c.packageName, R.layout.widget_now_playing)
+                        progress(rv, s)
+                        try { mgr.partiallyUpdateAppWidget(id, rv) } catch (_: Throwable) { }
+                    }
+                }
+                main.postDelayed(this, 4000L)
+            }
+        }
+
+        fun start(ctx: Context) {
+            val c = ctx.applicationContext
+            if (app == null) {
+                app = c
+                NowPlaying.addListener(changed)
+            }
+            NowPlaying.start(c)
+        }
+
+        private fun allIds(c: Context) = AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, NowPlayingWidget::class.java))
+
+        fun push(ctx: Context, ids: IntArray, force: Boolean = false) {
+            if (ids.isEmpty()) return
+            val s = NowPlaying.state
+            val key = "${s?.pkg}|${s?.title}|${s?.artist}|${s?.playing}|${s?.art?.generationId}|${s?.position}"
+            if (!force && key == lastKey && ids.contentEquals(allIds(ctx))) return
+            lastKey = key
+            val mgr = AppWidgetManager.getInstance(ctx)
+            for (id in ids) {
+                val (w, h) = sizeOf(ctx, id)
+                try { mgr.updateAppWidget(id, views(ctx, s, w, h)) } catch (t: Throwable) { GlassLog.e("now playing $id failed", t) }
+            }
+            main.removeCallbacks(tick)
+            if (s?.playing == true) main.postDelayed(tick, 4000L)
+        }
+    }
+}
+
+/** The glass slab and the cover, cached per song and size. */
+internal object Slab {
+    private var key: String? = null
+    private var slab: Bitmap? = null
+
+    fun get(ctx: Context, art: Bitmap?, title: String?, wIn: Int, hIn: Int): Bitmap {
+        // under ~1.2 MB per update
+        val k = min(1f, sqrt(1_200_000f / (wIn * hIn * 4f)))
+        val w = (wIn * k).roundToInt().coerceAtLeast(1)
+        val h = (hIn * k).roundToInt().coerceAtLeast(1)
+        val id = "${art?.generationId}|${art?.width}|$title|$w|$h"
+        slab?.let { if (id == key) return it }
+        val d = ctx.resources.displayMetrics.density * k
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val r = 28f * d
+        val rect = RectF(0f, 0f, w.toFloat(), h.toFloat())
+
+        // body: the art blurred to its colours (tiny, then scaled up), richer and darker so white text reads, else a Thunder blue
+        val body = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(body).apply {
+            if (art != null) {
+                val tiny = Bitmap.createScaledBitmap(art, 6, 6, true)
+                val soft = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(tiny, 24, 24, true), w, h, true)
+                val cm = ColorMatrix().apply { setSaturation(1.35f) }
+                cm.postConcat(ColorMatrix(floatArrayOf(0.62f, 0f, 0f, 0f, 0f, 0f, 0.62f, 0f, 0f, 0f, 0f, 0f, 0.62f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
+                drawBitmap(soft, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(cm) })
+            } else {
+                drawPaint(Paint().apply {
+                    shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), intArrayOf(Color.rgb(24, 60, 140), Color.rgb(16, 28, 70), Color.rgb(60, 30, 110)), null, Shader.TileMode.CLAMP)
+                })
+            }
+            // light from inside, upper left (where the cover sits)
+            drawPaint(Paint().apply {
+                shader = RadialGradient(h * 0.5f, h * 0.45f, max(w, h) * 0.75f, Color.argb(70, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            })
+            // gentle fall-off to the lower right
+            drawPaint(Paint().apply {
+                shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), Color.TRANSPARENT, Color.argb(70, 0, 0, 0), Shader.TileMode.CLAMP)
+            })
+        }
+        val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = BitmapShader(body, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP); alpha = 238 }
+        c.drawRoundRect(rect, r, r, bp)
+
+        // top sheen: the upper third of the glass catches the light
+        c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, 0f, h * 0.45f, Color.argb(46, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        })
+        // rim: bright on the top-left edge, fading round to the bottom-right, plus a faint dark inner line under it for thickness
+        val sw = max(1f, 1.3f * d)
+        val inset = RectF(rect).apply { inset(sw / 2f, sw / 2f) }
+        c.drawRoundRect(inset, r - sw / 2f, r - sw / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = sw
+            shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(),
+                intArrayOf(Color.argb(200, 255, 255, 255), Color.argb(40, 255, 255, 255), Color.argb(120, 255, 255, 255)), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        })
+        val inner = RectF(inset).apply { inset(sw, sw) }
+        c.drawRoundRect(inner, r - sw * 1.5f, r - sw * 1.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = sw * 0.8f; color = Color.argb(28, 0, 0, 0)
+        })
+        body.recycle()
+        key = id
+        slab = out
+        return out
+    }
+
+    /** The cover: rounded, with a thin glass rim. No art: a glass note mark. */
+    fun cover(ctx: Context, art: Bitmap?, hPx: Int): Bitmap {
+        val d = ctx.resources.displayMetrics.density
+        val size = min(hPx, (180 * d).roundToInt()).coerceAtLeast(48)
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val r = 18f * d * size / (110f * d)
+        val rect = RectF(0f, 0f, size.toFloat(), size.toFloat())
+        if (art != null) {
+            val s = max(size / art.width.toFloat(), size / art.height.toFloat())
+            val m = Matrix().apply { setScale(s, s); postTranslate((size - art.width * s) / 2f, (size - art.height * s) / 2f) }
+            c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                shader = BitmapShader(art, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).also { it.setLocalMatrix(m) }
+            })
+        } else {
+            c.drawRoundRect(rect, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(46, 255, 255, 255) })
+            // a simple note: stem, flag and head
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 255, 255, 255) }
+            val u = size / 100f
+            c.drawCircle(40 * u, 66 * u, 11 * u, p)
+            c.drawRect(48 * u, 28 * u, 53 * u, 66 * u, p)
+            c.drawRoundRect(RectF(48 * u, 28 * u, 70 * u, 38 * u), 4 * u, 4 * u, p)
+        }
+        val sw = max(1f, 1.1f * d)
+        c.drawRoundRect(RectF(rect).apply { inset(sw / 2f, sw / 2f) }, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = sw
+            shader = LinearGradient(0f, 0f, size.toFloat(), size.toFloat(), Color.argb(150, 255, 255, 255), Color.argb(30, 255, 255, 255), Shader.TileMode.CLAMP)
+        })
+        return out
+    }
+}

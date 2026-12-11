@@ -111,6 +111,7 @@ internal class PageContent(
         Widget("clock", "Clock", "Large time with your time zone", Glyph.CLOCK, Color.rgb(0, 150, 160), false),
         Widget("oemclock", "Premium clock (left)", "ColorOS 17 style fluid clock: big two-tone time and date", Glyph.CLOCK, Color.rgb(88, 120, 255), false),
         Widget("oemclockc", "Premium clock (center)", "Same fluid clock, centered", Glyph.CLOCK, Color.rgb(120, 90, 255), false),
+        Widget("nowplaying", "Now playing", "Glass slab tinted by the album art, with play, next and previous", Glyph.VOLUME, Color.rgb(255, 55, 120), false),
         Widget("glassclock", "Liquid glass clock", "Time and date made of liquid glass over your wallpaper", Glyph.CLOCK, Color.rgb(90, 170, 255), false),
         Widget("month", "Month calendar", "This month at a glance", Glyph.CALENDAR, Color.rgb(88, 86, 214), false),
         Widget("volume", "Volume", "Media, ringtone and alarm sliders", Glyph.VOLUME, Color.rgb(255, 45, 85), false),
@@ -521,6 +522,7 @@ internal class PageContent(
         "oemclock" -> premiumClockCard(false)
         "oemclockc" -> premiumClockCard(true)
         "glassclock" -> glassClockCard()
+        "nowplaying" -> nowPlayingCard()
         "month" -> monthCard()
         "volume" -> volumeCard()
         "stopwatch" -> stopwatchCard()
@@ -883,6 +885,43 @@ internal class PageContent(
         c.addView(label(zone.getDisplayName(zone.inDaylightTime(java.util.Date()), java.util.TimeZone.LONG, Locale.getDefault()), 13f, secondary), lp().apply { topMargin = dpi(2f) })
         c.setOnClickListener { launch(Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
         return c
+    }
+
+    /** Now playing: the home widget's own views (RemoteViews applied here), kept in step with the music while the card is shown. */
+    private fun nowPlayingCard(): View {
+        val box = FrameLayout(activity).apply { tag = 4 }
+        val hPx = dpi(150f)
+        fun show() {
+            val w = box.width.takeIf { it > 0 } ?: (activity.resources.displayMetrics.widthPixels - dpi(32f))
+            try {
+                val v = NowPlayingWidget.views(activity, NowPlaying.state, w, hPx).apply(activity, box)
+                box.removeAllViews()
+                box.addView(v, FrameLayout.LayoutParams(-1, hPx))
+            } catch (t: Throwable) { GlassLog.e("now playing card failed", t) }
+        }
+        val changed: () -> Unit = { show() }
+        val tick = object : Runnable {
+            override fun run() {
+                if (!box.isAttachedToWindow) return
+                if (NowPlaying.state?.playing == true) show()
+                box.postDelayed(this, 4000L)
+            }
+        }
+        box.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                NowPlayingWidget.Live.start(activity)
+                NowPlaying.addListener(changed)
+                show()
+                box.postDelayed(tick, 4000L)
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                NowPlaying.removeListener(changed)
+                box.removeCallbacks(tick)
+            }
+        })
+        box.minimumHeight = hPx
+        show()
+        return box
     }
 
     /** Liquid glass clock: the time is glass over the page's own background (see [GlassClockView]). No card around it. */
@@ -2044,6 +2083,18 @@ internal class PageContent(
                     label(":", 40f, Color.argb(179, Color.red(primary), Color.green(primary), Color.blue(primary)), true).apply { includeFontPadding = false },
                     label("30", 40f, Color.argb(179, Color.red(primary), Color.green(primary), Color.blue(primary)), true).apply { typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); includeFontPadding = false }
                 ))
+            }
+            "nowplaying" -> {
+                val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                row.addView(View(activity).apply {
+                    background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.rgb(255, 90, 140), Color.rgb(120, 70, 255))).apply { cornerRadius = dp(10f) }
+                }, LinearLayout.LayoutParams(dpi(44f), dpi(44f)))
+                val col = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(10f), 0, 0, 0) }
+                col.addView(label("Midnight Drive", 13f, primary, true))
+                col.addView(label("Thunder Waves", 11f, secondary))
+                col.addView(bar(0.4f, primary), LinearLayout.LayoutParams(-1, dpi(3f)).apply { topMargin = dpi(6f) })
+                row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+                inner.addView(row)
             }
             "glassclock" -> {
                 inner.gravity = Gravity.CENTER

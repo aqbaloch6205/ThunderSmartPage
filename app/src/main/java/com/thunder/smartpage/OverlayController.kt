@@ -245,6 +245,7 @@ internal class OverlayController(private val service: Service) {
     private fun addThunderToHome(id: String, spanX: Int, spanY: Int): Boolean {
         // the liquid glass clock is its own provider: it draws the glass against the wallpaper behind it, every minute
         if (id == "glassclock") return notifyPickerAdd(pickerCb, ComponentName(service, LiquidGlassClockWidget::class.java), null, spanX, spanY)
+        if (id == "nowplaying") return notifyPickerAdd(pickerCb, ComponentName(service, NowPlayingWidget::class.java), null, spanX, spanY)
         HomeWidgetProvider.setPending(service, id)
         val ok = notifyPickerAdd(pickerCb, ComponentName(service, HomeWidgetProvider::class.java), null, spanX, spanY)
         if (!ok) HomeWidgetProvider.clearPending(service)

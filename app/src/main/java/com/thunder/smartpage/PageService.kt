@@ -23,6 +23,8 @@ class PageService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // the page app lives as long as the launcher is bound to it: keep the now-playing widgets live from here
+        try { NowPlayingWidget.Live.start(this) } catch (_: Throwable) { }
         overlay = OverlayController(this)
         cards = HomeCards(this)
     }

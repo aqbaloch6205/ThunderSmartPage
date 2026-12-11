@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.BIND_APPWIDGET" />
     <!-- liquid glass clock: the minute flips on time -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- now playing: read and control the media sessions (privileged) -->
+    <uses-permission android:name="android.permission.MEDIA_CONTENT_CONTROL" />
 
     <application
         android:icon="@mipmap/ic_launcher"
@@ -49,6 +51,30 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/premium_clock_center_info" />
         </receiver>
+        <!-- Now playing glass widget -->
+        <receiver
+            android:name=".NowPlayingWidget"
+            android:exported="true"
+            android:label="@string/now_playing_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/now_playing_info" />
+        </receiver>
+
+        <!-- media-session access on a non-privileged install only (Notification access); reads no notifications -->
+        <service
+            android:name=".NowPlayingListener"
+            android:exported="true"
+            android:label="Thunder now playing"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <activity
             android:name=".GlassClockStyleActivity"
             android:exported="true"
