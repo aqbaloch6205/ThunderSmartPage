@@ -84,7 +84,7 @@ class NowPlayingWidget : AppWidgetProvider() {
          * draws live glass behind the widget, so no picture slab (the frost and refraction are real).
          */
         internal fun views(ctx: Context, s: NowPlaying.State?, wPx: Int, hPx: Int, engineGlass: Boolean = false): RemoteViews {
-            val rv = RemoteViews(ctx.packageName, R.layout.widget_now_playing)
+            val rv = RemoteViews(ctx.packageName, layoutFor(ctx, hPx))
             if (engineGlass) rv.setImageViewResource(R.id.np_bg, android.R.color.transparent)
             else rv.setImageViewBitmap(R.id.np_bg, Slab.get(ctx, s?.art, s?.title, wPx, hPx))
             rv.setImageViewBitmap(R.id.np_art, Slab.cover(ctx, s?.art))
@@ -111,6 +111,10 @@ class NowPlayingWidget : AppWidgetProvider() {
             rv.setOnClickPendingIntent(R.id.np_prev, action(ctx, ACTION_PREV, 13))
             return rv
         }
+
+        /** Tall widgets get the full layout (brand line, cover, title, line, transport); short ones the compact one, which still has the cover. */
+        internal fun layoutFor(ctx: Context, hPx: Int): Int =
+            if (hPx < 150 * ctx.resources.displayMetrics.density) R.layout.widget_now_playing_compact else R.layout.widget_now_playing
 
         /** The glowing line (coloured by the cover) and the seconds: the Chronometer counts on by itself while playing. */
         internal fun progress(ctx: Context, rv: RemoteViews, s: NowPlaying.State, wPx: Int) {
@@ -161,9 +165,10 @@ class NowPlayingWidget : AppWidgetProvider() {
                 if (pm?.isInteractive != false) {
                     val mgr = AppWidgetManager.getInstance(c)
                     for (id in allIds(c)) {
-                        val rv = RemoteViews(c.packageName, R.layout.widget_now_playing)
+                        val (w, h) = sizeOf(c, id)
+                        val rv = RemoteViews(c.packageName, layoutFor(c, h))
                         // re-sync the seconds too: the Chronometer drifts from the player over a long song
-                        progress(c, rv, s, sizeOf(c, id).first)
+                        progress(c, rv, s, w)
                         try { mgr.partiallyUpdateAppWidget(id, rv) } catch (_: Throwable) { }
                     }
                 }

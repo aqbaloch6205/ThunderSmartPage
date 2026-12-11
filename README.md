@@ -68,3 +68,8 @@ Now playing v2: ColorOS layout (scrolling title, artist · app, elapsed / line /
   settings put system thunder_glass_music_widget_blur_radius 12
   settings put system thunder_glass_music_widget_tint 5
   settings put system thunder_glass_music_widget 0   # engine glass off: the widget's own frosted slab instead
+
+Now playing v3: a "THUNDER OS" brand line (bolt + name) on top, the cover (rounded, glass rim) beside the title / artist, and a
+glowing line: the played part takes the cover's most vivid colour and turns white toward the head, where a soft "wing" of light
+trails back along the line. Short widgets (under ~150 dp high) use a compact layout that still shows the cover, brand, play / next /
+previous and the line. The stock picker shows a sample preview (previewLayout); the Thunder picker preview carries the brand too.

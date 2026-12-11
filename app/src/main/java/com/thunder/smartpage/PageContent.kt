@@ -2100,9 +2100,10 @@ internal class PageContent(
                     background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.rgb(255, 90, 140), Color.rgb(120, 70, 255))).apply { cornerRadius = dp(10f) }
                 }, LinearLayout.LayoutParams(dpi(44f), dpi(44f)))
                 val col = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(10f), 0, 0, 0) }
+                col.addView(label("THUNDER OS", 8f, secondary, true).apply { letterSpacing = 0.2f })
                 col.addView(label("Midnight Drive", 13f, primary, true))
                 col.addView(label("Thunder Waves", 11f, secondary))
-                col.addView(bar(0.4f, primary), LinearLayout.LayoutParams(-1, dpi(3f)).apply { topMargin = dpi(6f) })
+                col.addView(bar(0.4f, Color.rgb(255, 150, 90)), LinearLayout.LayoutParams(-1, dpi(3f)).apply { topMargin = dpi(6f) })
                 row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
                 inner.addView(row)
             }
